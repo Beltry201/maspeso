@@ -1,0 +1,35 @@
+# Límites del producto
+
+Qué es y qué NO es Maspeso. Todo lo de la columna "NO es" se rechaza en diseño y en código; si aparece un requisito nuevo, se discute aquí primero.
+
+## Qué es
+
+| Es | Implicación |
+|----|-------------|
+| App de escritorio **personal** | Un usuario, sus finanzas, su máquina. Sin cuentas compartidas ni "modo pareja" |
+| **Local-first** | La verdad del dinero vive en la máquina del usuario (ver [ADR 001](decisions/001-local-first-desktop.md)). El agente lee estado local |
+| Asesor experto vía **agente IA** | El expertise está en el agente, no en formularios ni en el usuario |
+| Registro **manual asistido** | El agente ayuda a capturar ("¿cuánto te llega libre al mes?"), no hay sync bancario |
+| Multi-divisa **COP + USD + MXN** | Consolidación en COP; monedas extranjeras de primera clase, no un hack |
+
+## Qué NO es (explícito)
+
+| NO es | Por qué |
+|-------|---------|
+| Open banking / sync bancario | Fricción regulatoria y de confianza; el valor v1 no lo necesita |
+| App de inversión / trading | Otro producto, otro riesgo regulatorio. El agente explica conceptos, no recomienda valores |
+| Asesoría tributaria formal | El agente orienta en general y deriva a profesional |
+| App de hogar / multi-usuario | Personal por diseño; compartir finanzas cambia el modelo entero |
+| Contabilidad / facturación freelance | "Por cobrar" es dinero esperado personal, no un módulo de invoicing |
+| Mega-formulario financiero | Filosofía central: captura mínima, el agente pregunta lo que falta |
+| SaaS con backend de datos financieros | Local-first. La única salida de datos es la llamada de inferencia del agente, minimizada |
+
+## Privacidad (default de producto)
+
+- Datos financieros en disco local del usuario; sin telemetría de montos.
+- La llamada al LLM envía el **mínimo contexto necesario** para la pregunta en curso, no el ledger completo por defecto.
+- Exportar/borrar todo: siempre disponible, sin fricción.
+
+## Regla de oro
+
+Si una feature requiere que el usuario entienda un término financiero para usarla, la feature está mal diseñada: o la traduce el agente, o no entra.

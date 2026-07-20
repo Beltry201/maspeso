@@ -1,0 +1,51 @@
+---
+description: Contexto del producto Maspeso — audiencia, filosofía, fase actual y mapa de documentación
+alwaysApply: true
+---
+
+# Maspeso — Contexto del producto
+
+App de escritorio **personal** de presupuesto y metas financieras. UI mínima + **agente maestro de IA** experto en finanzas personales. El usuario no sabe de finanzas; el agente sí.
+
+## Audiencia y alcance
+
+- **Primaria:** 18–32 años, graduándose de universidad / recién egresados / maestría. **Colombia** como mercado ancla.
+- **Divisas:** COP como moneda base; soporte de **USD y MXN** (ingresos, cuentas o deudas en moneda extranjera).
+- **Personal, no hogar:** un usuario, sus finanzas. Sin multi-usuario en v1.
+
+## Filosofía (no negociable)
+
+1. **Anti-mega-form.** La app NO es un formulario para todo. Captura mínima; el agente pregunta lo que falta cuando importa.
+2. **El agente es el experto.** Diagnóstico, prioridades ("qué pagar primero"), plan hacia metas, explicación en lenguaje simple. Cero jerga (APR, amortización) en UI primaria.
+3. **Local-first.** Datos financieros en la máquina del usuario. Privacidad por defecto.
+4. **Si algo no se usa, se elimina** — en código y en producto.
+
+## Dominios v1
+
+Ingresos (salario + variables) · Por cobrar · Deudas/créditos · Servicios/suscripciones · Metas · Multi-divisa (COP/USD/MXN) · Money picture (runway, dinero libre) · Agente maestro.
+
+**Fuera de v1:** open banking / sync bancario, inversión avanzada, impuestos contables, multi-usuario.
+
+## Stack decidido (ADR 001)
+
+- **Shell:** Tauri 2 (macOS primero)
+- **UI:** React + TypeScript + Tailwind + shadcn/ui
+- **Datos:** SQLite local (verdad del dinero en la máquina del usuario)
+- **Agente:** LLM remoto con contexto mínimo; ledger nunca es la fuente en la nube
+
+## Fase actual: Fase 0 (scaffold)
+
+Scaffold Tauri + SQLite + tokens de marca. No implementar features de dominio sin leer `docs/domains/`.
+
+## Documentación canónica (leer antes de diseñar/implementar)
+
+- Visión y límites: `docs/vision.md`, `docs/product-boundaries.md`, `docs/roadmap.md`
+- Marca y audiencia (con citas): `docs/brand/` — dossier, brief, concepto, `sources.bib.md`
+- Modelos de dominio: `docs/domain-model/`
+- UX (obligatorio para UI): `docs/ux/` — principles, interaction-rules, agent-setup
+- Dominios: `docs/domains/*.md` (money-picture, income, debts-credits, goals, currencies, master-agent…)
+- Stack: `docs/decisions/001-local-first-desktop.md`
+
+## Estilo de docs
+
+Español en prosa; inglés en tokens técnicos. Tablas > ensayos. Banners `**Estado: CERRADA**`. Decisiones cerradas vs aún abiertas por documento. Extrapolaciones marcadas `UNVERIFIED` no impulsan decisiones.
