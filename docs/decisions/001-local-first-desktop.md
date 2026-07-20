@@ -37,5 +37,11 @@ Alternativas consideradas: **Electron** (ecosistema maduro, binario pesado) vs *
 ## No decide (aún)
 
 - Proveedor LLM concreto.
-- Cifrado at-rest del archivo SQLite (recomendado; implementar en scaffold).
 - Auto-update channel.
+
+## Diferido (explícito)
+
+| Tema | A | Por qué |
+|------|---|--------|
+| Cifrado at-rest del SQLite | Fase 1+ | Scaffold valida I/O local primero; cifrado añade keychain/passphrase sin bloquear shell |
+| Firmar / notarizar macOS | Canal de release | No hace falta para dev (`tauri dev` / build local) |

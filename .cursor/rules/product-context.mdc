@@ -33,9 +33,9 @@ Ingresos (salario + variables) · Por cobrar · Deudas/créditos · Servicios/su
 - **Datos:** SQLite local (verdad del dinero en la máquina del usuario)
 - **Agente:** LLM remoto con contexto mínimo; ledger nunca es la fuente en la nube
 
-## Fase actual: Fase 0 (scaffold)
+## Fase actual: Fase 1 (core money picture)
 
-Scaffold Tauri + SQLite + tokens de marca. No implementar features de dominio sin leer `docs/domains/`.
+Fase 0 (scaffold) **cerrada**. Siguiente: captura mínima + foto del dinero real. Leer `docs/domains/` antes de implementar.
 
 ## Documentación canónica (leer antes de diseñar/implementar)
 

@@ -3,13 +3,13 @@ import { MessageCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
-import { checkDbHealth, type DbHealth } from "@/lib/db";
+import { checkDbHealth, NotInTauriError, type DbHealth } from "@/lib/db";
 import { formatMoney } from "@/lib/money";
 
 type LoadState =
   | { status: "loading" }
   | { status: "ready"; health: DbHealth }
-  | { status: "error"; message: string };
+  | { status: "error"; message: string; kind?: "browser" | "db" };
 
 export default function App() {
   const [state, setState] = useState<LoadState>({ status: "loading" });
@@ -23,8 +23,10 @@ export default function App() {
       })
       .catch((err: unknown) => {
         if (!cancelled) {
+          const kind = err instanceof NotInTauriError ? "browser" : "db";
           setState({
             status: "error",
+            kind,
             message: err instanceof Error ? err.message : String(err),
           });
         }
@@ -51,7 +53,9 @@ export default function App() {
         </header>
 
         {state.status === "loading" && <MoneyPictureSkeleton />}
-        {state.status === "error" && <DbError message={state.message} />}
+        {state.status === "error" && (
+          <DbError message={state.message} kind={state.kind} />
+        )}
         {state.status === "ready" && <MoneyPicture health={state.health} />}
       </main>
     </div>
@@ -65,9 +69,18 @@ function MoneyPicture({ health }: { health: DbHealth }) {
     <section className="flex flex-1 flex-col justify-center gap-10">
       <div>
         <p className="text-sm text-muted-foreground">Libre este mes</p>
-        <p className="tabular mt-2 text-5xl font-semibold tracking-tight text-foreground">
-          {empty ? "—" : formatMoney(0, health.baseCurrency as "COP")}
-        </p>
+        {empty ? (
+          <p
+            className="tabular mt-2 text-5xl font-semibold tracking-tight text-muted-foreground/50"
+            aria-label="Aún sin calcular"
+          >
+            $ ···
+          </p>
+        ) : (
+          <p className="tabular mt-2 text-5xl font-semibold tracking-tight text-foreground">
+            {formatMoney(0, health.baseCurrency as "COP")}
+          </p>
+        )}
         <p className="mt-4 max-w-md text-base leading-relaxed text-muted-foreground">
           {empty
             ? "Aún no hay foto. El agente te pregunta lo mínimo para armarla."
@@ -102,17 +115,29 @@ function MoneyPictureSkeleton() {
   );
 }
 
-function DbError({ message }: { message: string }) {
+function DbError({
+  message,
+  kind,
+}: {
+  message: string;
+  kind?: "browser" | "db";
+}) {
+  const title =
+    kind === "browser"
+      ? "Abre la ventana de escritorio"
+      : "No pude abrir la base local";
+
   return (
     <section className="flex flex-1 flex-col justify-center gap-4">
-      <p className="text-sm font-medium text-destructive">
-        No pude abrir la base local
-      </p>
+      <p className="text-sm font-medium text-destructive">{title}</p>
       <p className="max-w-md text-sm text-muted-foreground">{message}</p>
-      <p className="text-sm text-muted-foreground">
-        Reinicia la app. Si sigue fallando, revisa permisos de escritura en el
-        directorio de datos.
-      </p>
+      {kind !== "browser" && (
+        <p className="text-sm text-muted-foreground">
+          Reinicia con <code className="text-foreground">npm run tauri dev</code>
+          . Si sigue fallando, revisa permisos de escritura en el directorio de
+          datos.
+        </p>
+      )}
     </section>
   );
 }

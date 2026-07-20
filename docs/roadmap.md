@@ -5,8 +5,8 @@ Estado vivo. Ninguna fase avanza sin cerrar la anterior por escrito.
 | Fase | Nombre | Estado |
 |------|--------|--------|
 | -1 | Trabajo de campo documental | **CERRADA** |
-| 0 | Scaffold desktop + storage local | **Casi cerrada** (build OK) |
-| 1 | Core: captura mínima + money picture | Pendiente |
+| 0 | Scaffold desktop + storage local | **CERRADA** |
+| 1 | Core: captura mínima + money picture | **Siguiente** |
 | 2 | Agente maestro v1 (diagnóstico + prioridades) | Pendiente |
 | 3 | Metas + plan del agente | Pendiente |
 | 4 | Multi-divisa completa + import de extractos | Pendiente |
@@ -14,31 +14,30 @@ Estado vivo. Ninguna fase avanza sin cerrar la anterior por escrito.
 ## Fase -1 — Trabajo de campo documental (CERRADA)
 
 **Hecho:**
-- Workspace + agent wiring (`.cursor/`: product-context, mcp shadcn, skills UI + finance + master-agent).
+- Workspace + agent wiring (`.cursor/`: product-context, mcp shadcn, skills UI + finance + master-agent + tauri-v2).
 - `vision.md`, `product-boundaries.md`, este roadmap.
 - Brand gates 0–3 + `sources.bib.md` (`docs/brand/`).
 - Domain model 00–04 (`docs/domain-model/`).
-- UX principles + interaction-rules + agent-setup.
+- UX principles + interaction-rules + design-system + agent-setup.
 - Specs de dominio (`docs/domains/*`).
 - ADR 001: Tauri 2 + SQLite + React/shadcn.
 
-**Criterio de cierre:** cumplido.
+## Fase 0 — Scaffold (CERRADA)
 
-## Fase 0 — Scaffold (casi cerrada)
+**Criterio de cierre:** app desktop corre en macOS con SQLite local, tokens de marca y shell de money picture; repo en GitHub.
 
 **Hecho:**
-- App Tauri 2 + React + TypeScript + Vite (`npm run tauri build` → `Maspeso.app` + DMG).
-- Tailwind v4 + shadcn (button, separator, skeleton) + tokens de marca (`src/index.css`).
-- SQLite (`tauri-plugin-sql`) + migración `001_initial.sql` alineada al catálogo de entidades.
-- Shell UI: foto del dinero (estado vacío) + CTA hacia el agente.
-- Skills: `tauri-v2`, `personal-finance-coach`, UI + master-agent.
-- Git inicializado (sin commits aún).
+- App Tauri 2 + React + TypeScript + Vite (`npm run tauri build` → `Maspeso.app`).
+- Tailwind v4 + shadcn + tokens (`src/index.css`, `docs/ux/design-system.md`).
+- SQLite (`tauri-plugin-sql`) + migración `001_initial.sql`.
+- Shell UI: foto del dinero (vacío) + CTA hacia el agente; guarda ante abrir Vite en browser.
+- Skills de proyecto + `git` + remoto `Beltry201/maspeso`.
 
-**Pendiente / diferido:**
-- Cifrado at-rest del SQLite (recomendado en ADR → Fase 1).
-- Firmar/notarizar macOS (distribución).
+**Diferido a fases posteriores (no bloquea cierre):**
+- Cifrado at-rest del SQLite → Fase 1+.
+- Firmar/notarizar macOS para distribución → cuando haya canal de release.
 
-## Fase 1 — Core money picture
+## Fase 1 — Core money picture (siguiente)
 
 - Onboarding conversacional: salario/ingresos, deudas grandes, gastos fijos, suscripciones — capturados por el agente, no por formulario.
 - Pantalla foto del dinero: libre este mes, runway, obligaciones próximas.

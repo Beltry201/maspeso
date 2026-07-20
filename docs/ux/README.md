@@ -1,9 +1,8 @@
-# UX — Índice
+# UX
 
 | Doc | Rol |
 |-----|-----|
-| [principles.md](./principles.md) | Principios de experiencia, anti-patrones |
-| [interaction-rules.md](./interaction-rules.md) | Cursor, overflow, estados, checklist |
-| [agent-setup.md](./agent-setup.md) | Skills/MCPs Cursor y prompts canónicos |
-
-Marca y tokens: [`docs/brand/`](../brand/). Specs de dominio: [`docs/domains/`](../domains/).
+| [principles.md](./principles.md) | Filosofía de experiencia |
+| [interaction-rules.md](./interaction-rules.md) | Pointer, overflow, scroll, estados |
+| [design-system.md](./design-system.md) | Tokens y shadcn en código |
+| [agent-setup.md](./agent-setup.md) | Skills, MCP y prompts canónicos |

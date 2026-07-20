@@ -13,6 +13,8 @@ npm install
 npm run tauri dev
 ```
 
+Usa la **ventana nativa Maspeso**, no la pestaña `http://localhost:1420` (ahí no hay runtime Tauri ni SQLite).
+
 Requisitos: Node 20+, Rust (rustup), Xcode CLT en macOS.
 
 ## Mapa de documentación

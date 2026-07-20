@@ -37,9 +37,9 @@ npx skills update
 ```
 Usa solo shadcn/ui + tokens semánticos (src/index.css).
 No crees primitivos custom si existen en el registry.
-Cumple docs/ux/interaction-rules.md (pointer, overflow, scroll, focus, empty/loading/error).
+Cumple docs/ux/interaction-rules.md y docs/ux/design-system.md.
 Una job por pantalla; sin jerga financiera en UI primaria.
-Desktop-first (Tauri); ventana redimensionable sin scroll horizontal.
+Desktop-first (Tauri); ventana nativa, no el browser de Vite.
 ```
 
 ## Prompt canónico — cambios al agente maestro
