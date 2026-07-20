@@ -1,41 +1,48 @@
-import { useEffect, useState } from "react";
-import { MessageCircle } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { Separator } from "@/components/ui/separator";
+import { useCallback, useEffect, useState } from "react";
+import { AgentPanel } from "@/components/agent-panel";
+import { MoneyPictureView } from "@/components/money-picture-view";
 import { Skeleton } from "@/components/ui/skeleton";
-import { checkDbHealth, NotInTauriError, type DbHealth } from "@/lib/db";
-import { formatMoney } from "@/lib/money";
+import { checkDbHealth, NotInTauriError } from "@/lib/db";
+import { loadLedgerSnapshot } from "@/lib/ledger";
+import { computeMoneyPicture } from "@/lib/money-picture";
+import type { MoneyPicture } from "@/lib/types";
 
 type LoadState =
   | { status: "loading" }
-  | { status: "ready"; health: DbHealth }
+  | { status: "ready"; picture: MoneyPicture }
   | { status: "error"; message: string; kind?: "browser" | "db" };
 
 export default function App() {
   const [state, setState] = useState<LoadState>({ status: "loading" });
+  const [agentOpen, setAgentOpen] = useState(false);
+
+  const refresh = useCallback(async () => {
+    await checkDbHealth();
+    const snap = await loadLedgerSnapshot();
+    const picture = computeMoneyPicture(snap);
+    setState({ status: "ready", picture });
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
 
-    checkDbHealth()
-      .then((health) => {
-        if (!cancelled) setState({ status: "ready", health });
-      })
+    refresh()
       .catch((err: unknown) => {
-        if (!cancelled) {
-          const kind = err instanceof NotInTauriError ? "browser" : "db";
-          setState({
-            status: "error",
-            kind,
-            message: err instanceof Error ? err.message : String(err),
-          });
-        }
+        if (cancelled) return;
+        const kind = err instanceof NotInTauriError ? "browser" : "db";
+        setState({
+          status: "error",
+          kind,
+          message: err instanceof Error ? err.message : String(err),
+        });
       });
 
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [refresh]);
+
+  const picture = state.status === "ready" ? state.picture : null;
 
   return (
     <div className="relative min-h-screen overflow-hidden">
@@ -56,51 +63,23 @@ export default function App() {
         {state.status === "error" && (
           <DbError message={state.message} kind={state.kind} />
         )}
-        {state.status === "ready" && <MoneyPicture health={state.health} />}
-      </main>
-    </div>
-  );
-}
-
-function MoneyPicture({ health }: { health: DbHealth }) {
-  const empty = health.incomeCount === 0 && health.debtCount === 0;
-
-  return (
-    <section className="flex flex-1 flex-col justify-center gap-10">
-      <div>
-        <p className="text-sm text-muted-foreground">Libre este mes</p>
-        {empty ? (
-          <p
-            className="tabular mt-2 text-5xl font-semibold tracking-tight text-muted-foreground/50"
-            aria-label="Aún sin calcular"
-          >
-            $ ···
-          </p>
-        ) : (
-          <p className="tabular mt-2 text-5xl font-semibold tracking-tight text-foreground">
-            {formatMoney(0, health.baseCurrency as "COP")}
-          </p>
+        {state.status === "ready" && picture && (
+          <MoneyPictureView
+            picture={picture}
+            onTalk={() => setAgentOpen(true)}
+          />
         )}
-        <p className="mt-4 max-w-md text-base leading-relaxed text-muted-foreground">
-          {empty
-            ? "Aún no hay foto. El agente te pregunta lo mínimo para armarla."
-            : "Cuando registres ingresos y obligaciones, aquí aparece lo libre."}
-        </p>
-      </div>
+      </main>
 
-      <Separator className="bg-border" />
-
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="text-sm text-muted-foreground">
-          Base {health.baseCurrency}
-          {health.ok ? " · datos locales listos" : ""}
-        </div>
-        <Button size="lg" className="gap-2">
-          <MessageCircle className="size-4" />
-          Hablar con el agente
-        </Button>
-      </div>
-    </section>
+      <AgentPanel
+        open={agentOpen}
+        onOpenChange={setAgentOpen}
+        onLedgerChanged={() => {
+          void refresh().catch(() => undefined);
+        }}
+        hasData={picture?.hasAnyData ?? false}
+      />
+    </div>
   );
 }
 

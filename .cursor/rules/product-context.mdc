@@ -33,9 +33,9 @@ Ingresos (salario + variables) · Por cobrar · Deudas/créditos · Servicios/su
 - **Datos:** SQLite local (verdad del dinero en la máquina del usuario)
 - **Agente:** LLM remoto con contexto mínimo; ledger nunca es la fuente en la nube
 
-## Fase actual: Fase 1 (core money picture)
+## Fase actual: Fase 2 (agente maestro v1)
 
-Fase 0 (scaffold) **cerrada**. Siguiente: captura mínima + foto del dinero real. Leer `docs/domains/` antes de implementar.
+Fase 1 **cerrada** (captura + money picture). Siguiente: LLM con tools sobre ledger local, diagnóstico y prioridades. Leer `docs/domains/master-agent.md`.
 
 ## Documentación canónica (leer antes de diseñar/implementar)
 

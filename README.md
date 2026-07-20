@@ -17,6 +17,16 @@ Usa la **ventana nativa Maspeso**, no la pestaña `http://localhost:1420` (ahí 
 
 Requisitos: Node 20+, Rust (rustup), Xcode CLT en macOS.
 
+### Reset DB local (dev)
+
+Si una migración ya aplicada se modifica, sqlx falla con `migration N was previously applied but has been modified`. En macOS:
+
+```bash
+rm -f "$HOME/Library/Application Support/app.maspeso.desktop/maspeso.db"*
+```
+
+Luego reinicia `npm run tauri dev`. **No edites** migraciones ya aplicadas; crea `003_…sql` en su lugar.
+
 ## Mapa de documentación
 
 | Ruta | Contenido |

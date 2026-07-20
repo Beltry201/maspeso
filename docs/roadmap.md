@@ -6,8 +6,8 @@ Estado vivo. Ninguna fase avanza sin cerrar la anterior por escrito.
 |------|--------|--------|
 | -1 | Trabajo de campo documental | **CERRADA** |
 | 0 | Scaffold desktop + storage local | **CERRADA** |
-| 1 | Core: captura mínima + money picture | **Siguiente** |
-| 2 | Agente maestro v1 (diagnóstico + prioridades) | Pendiente |
+| 1 | Core: captura mínima + money picture | **CERRADA** |
+| 2 | Agente maestro v1 (diagnóstico + prioridades) | **Siguiente** |
 | 3 | Metas + plan del agente | Pendiente |
 | 4 | Multi-divisa completa + import de extractos | Pendiente |
 
@@ -34,16 +34,23 @@ Estado vivo. Ninguna fase avanza sin cerrar la anterior por escrito.
 - Skills de proyecto + `git` + remoto `Beltry201/maspeso`.
 
 **Diferido a fases posteriores (no bloquea cierre):**
-- Cifrado at-rest del SQLite → Fase 1+.
+- Cifrado at-rest del SQLite → Fase 2+.
 - Firmar/notarizar macOS para distribución → cuando haya canal de release.
 
-## Fase 1 — Core money picture (siguiente)
+## Fase 1 — Core money picture (CERRADA)
 
-- Onboarding conversacional: salario/ingresos, deudas grandes, gastos fijos, suscripciones — capturados por el agente, no por formulario.
-- Pantalla foto del dinero: libre este mes, runway, obligaciones próximas.
+**Criterio de cierre:** captura mínima conversacional escribe ledger local; foto muestra libre, runway y obligaciones; se puede editar lo puntual; hilo persiste.
 
-## Fase 2 — Agente maestro v1
+**Hecho:**
+- Onboarding scripted: ingreso → deuda → arriendo → suscripciones digitales → liquidez.
+- Money picture derivado: libre este mes, runway, top 3 obligaciones.
+- Menú post-captura: cambiar ingreso, liquidez, sumar deuda/suscripción.
+- Hilo en SQLite (`conversation` / `message`) + resume de flujo en localStorage.
+- Migración `002_cash_on_hand`.
 
+## Fase 2 — Agente maestro v1 (siguiente)
+
+- LLM real (proveedor TBD) con tools sobre ledger local.
 - Diagnóstico + orden de ataque de deudas + detección de fugas.
 - "¿Por qué?" expandible en toda recomendación.
 
