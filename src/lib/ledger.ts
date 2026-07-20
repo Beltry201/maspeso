@@ -264,6 +264,95 @@ export async function updatePrimaryIncome(input: {
   }
 }
 
+export async function getDebt(id: string): Promise<Debt | null> {
+  const db = await getDb();
+  const rows = await db.select<DebtRow[]>(
+    "SELECT * FROM debt WHERE id = $1 AND archived_at IS NULL",
+    [id],
+  );
+  const row = rows[0];
+  return row ? mapDebt(row) : null;
+}
+
+export async function updateDebt(
+  id: string,
+  patch: {
+    label?: string;
+    balanceMinor?: number;
+    minPaymentMinor?: number | null;
+  },
+): Promise<void> {
+  const current = await getDebt(id);
+  if (!current) throw new Error("Deuda no encontrada");
+
+  const label = patch.label ?? current.label;
+  const balanceMinor = patch.balanceMinor ?? current.balanceMinor;
+  const minPaymentMinor =
+    patch.minPaymentMinor !== undefined
+      ? patch.minPaymentMinor
+      : current.minPaymentMinor;
+
+  const db = await getDb();
+  await db.execute(
+    `UPDATE debt
+     SET label = $1, balance_minor = $2, min_payment_minor = $3, updated_at = datetime('now')
+     WHERE id = $4 AND archived_at IS NULL`,
+    [label, balanceMinor, minPaymentMinor, id],
+  );
+}
+
+/** Soft-delete: sale de la foto; el registro queda archivado. */
+export async function archiveDebt(id: string): Promise<void> {
+  const db = await getDb();
+  await db.execute(
+    `UPDATE debt SET archived_at = datetime('now'), updated_at = datetime('now')
+     WHERE id = $1 AND archived_at IS NULL`,
+    [id],
+  );
+}
+
+export async function getSubscription(id: string): Promise<Subscription | null> {
+  const db = await getDb();
+  const rows = await db.select<SubRow[]>(
+    "SELECT * FROM subscription WHERE id = $1 AND active = 1",
+    [id],
+  );
+  const row = rows[0];
+  return row ? mapSub(row) : null;
+}
+
+export async function updateSubscription(
+  id: string,
+  patch: {
+    label?: string;
+    amountMinor?: number;
+  },
+): Promise<void> {
+  const current = await getSubscription(id);
+  if (!current) throw new Error("Suscripción no encontrada");
+
+  const label = patch.label ?? current.label;
+  const amountMinor = patch.amountMinor ?? current.amountMinor;
+
+  const db = await getDb();
+  await db.execute(
+    `UPDATE subscription
+     SET label = $1, amount_minor = $2, updated_at = datetime('now')
+     WHERE id = $3 AND active = 1`,
+    [label, amountMinor, id],
+  );
+}
+
+/** Soft-delete: deja de contar en obligaciones. */
+export async function deactivateSubscription(id: string): Promise<void> {
+  const db = await getDb();
+  await db.execute(
+    `UPDATE subscription SET active = 0, updated_at = datetime('now')
+     WHERE id = $1 AND active = 1`,
+    [id],
+  );
+}
+
 export async function loadLedgerSnapshot() {
   const [profile, incomes, debts, subscriptions] = await Promise.all([
     loadProfile(),
