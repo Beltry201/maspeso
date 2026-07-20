@@ -49,7 +49,17 @@ El LLM no inventa saldos: solo opera vía tools sobre estado local.
 - Recomendaciones tipadas (`RecommendationType`).
 - Accept de recomendación puede mutar A (con confirmación).
 
+## Decisiones de implementación (Fase 2 — CERRADA)
+
+- Multi-proveedor + Conexiones — [ADR 002](../decisions/002-llm-openai-compatible.md): xAI / Anthropic / OpenAI / custom; modelo global; keys locales.
+- Tools en runtime: lectura + `createRecommendation` + `proposeChange` (no escribe hasta Aplicar).
+- Mutaciones: `MutationAction` en cliente; el LLM solo propone; el usuario confirma en chips.
+- Recomendación con `payload.mutation` → Aplicar/Descartar muta Plano A.
+- `setAssumption` formal diferido (el agente asume y declara en prosa; sin tabla B aún).
+
 ## Aún abiertos
 
-- Proveedor LLM y si hay modo offline degradado.
+- Modo offline degradado.
 - Memoria a largo plazo más allá de Conversation local.
+- Keychain para API key (hoy: storage local de la app).
+- `setAssumption` persistente cuando un supuesto deba vivir entre turnos.

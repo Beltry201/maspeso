@@ -7,8 +7,8 @@ Estado vivo. Ninguna fase avanza sin cerrar la anterior por escrito.
 | -1 | Trabajo de campo documental | **CERRADA** |
 | 0 | Scaffold desktop + storage local | **CERRADA** |
 | 1 | Core: captura mínima + money picture | **CERRADA** |
-| 2 | Agente maestro v1 (diagnóstico + prioridades) | **Siguiente** |
-| 3 | Metas + plan del agente | Pendiente |
+| 2 | Agente maestro v1 (diagnóstico + prioridades) | **CERRADA** |
+| 3 | Metas + plan del agente | **Siguiente** |
 | 4 | Multi-divisa completa + import de extractos | Pendiente |
 
 ## Fase -1 — Trabajo de campo documental (CERRADA)
@@ -48,13 +48,26 @@ Estado vivo. Ninguna fase avanza sin cerrar la anterior por escrito.
 - Hilo en SQLite (`conversation` / `message`) + resume de flujo en localStorage.
 - Migración `002_cash_on_hand`.
 
-## Fase 2 — Agente maestro v1 (siguiente)
+## Fase 2 — Agente maestro v1 (CERRADA)
 
-- LLM real (proveedor TBD) con tools sobre ledger local.
-- Diagnóstico + orden de ataque de deudas + detección de fugas.
-- "¿Por qué?" expandible en toda recomendación.
+**Criterio de cierre:** LLM real con tools sobre ledger local; diagnóstico + orden de ataque + fugas; "¿Por qué?" expandible; mutaciones solo con confirmación del usuario.
 
-## Fase 3 — Metas
+**Hecho:**
+- ADR 002: multi-proveedor (xAI / Anthropic / OpenAI / custom) + pestaña Conexiones; modelo global con picker.
+- Loop de tools: lectura (`getMoneyPicture`, lists) + `createRecommendation` + `proposeChange`.
+- Diagnóstico / prioridades / fugas vía prompt + tools; stream SSE + markdown en chat.
+- Mutaciones al ledger con Aplicar / No (pedido del usuario o razonamiento del LLM).
+- Recomendaciones tipadas con rationale ("¿Por qué?") + Aplicar / Descartar si hay `payload.mutation`.
+- Resolución robusta de deudas/suscripciones por id, nombre o resumen.
+- Captura scripted Fase 1 intacta; Cancelar en ajustes del menú.
+- Migración `003_recommendation`.
+
+**Diferido (no bloquea cierre):**
+- `setAssumption` como entidad B formal → cuando haga falta declarar supuestos persistentes (puede entrar en Fase 3+).
+- Modo offline degradado; keychain para API keys; cifrado at-rest SQLite.
+- `listGoals` / FX tools → Fases 3–4.
+
+## Fase 3 — Metas (siguiente)
 
 - Crear meta en lenguaje natural ("quiero viajar a México en junio con 8M COP").
 - Plan del agente hacia la meta; re-plan cuando la realidad cambia.
