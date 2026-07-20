@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { AgentPanel } from "@/components/agent-panel";
+import { ConnectionsPanel } from "@/components/connections-panel";
 import { MoneyPictureView } from "@/components/money-picture-view";
+import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { checkDbHealth, NotInTauriError } from "@/lib/db";
 import { loadLedgerSnapshot } from "@/lib/ledger";
@@ -15,6 +17,8 @@ type LoadState =
 export default function App() {
   const [state, setState] = useState<LoadState>({ status: "loading" });
   const [agentOpen, setAgentOpen] = useState(false);
+  const [connectionsOpen, setConnectionsOpen] = useState(false);
+  const [connectionsEpoch, setConnectionsEpoch] = useState(0);
 
   const refresh = useCallback(async () => {
     await checkDbHealth();
@@ -52,11 +56,24 @@ export default function App() {
       />
 
       <main className="relative mx-auto flex min-h-screen max-w-2xl flex-col px-8 py-10">
-        <header className="mb-16">
-          <p className="font-display text-2xl font-semibold tracking-tight text-foreground">
-            Maspeso
-          </p>
-          <p className="mt-1 text-sm text-muted-foreground">Tu plata, en claro.</p>
+        <header className="mb-16 flex items-start justify-between gap-4">
+          <div>
+            <p className="font-display text-2xl font-semibold tracking-tight text-foreground">
+              Maspeso
+            </p>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Tu plata, en claro.
+            </p>
+          </div>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="text-xs text-muted-foreground"
+            onClick={() => setConnectionsOpen(true)}
+          >
+            Conexiones
+          </Button>
         </header>
 
         {state.status === "loading" && <MoneyPictureSkeleton />}
@@ -78,6 +95,14 @@ export default function App() {
           void refresh().catch(() => undefined);
         }}
         hasData={picture?.hasAnyData ?? false}
+        onOpenConnections={() => setConnectionsOpen(true)}
+        connectionsEpoch={connectionsEpoch}
+      />
+
+      <ConnectionsPanel
+        open={connectionsOpen}
+        onOpenChange={setConnectionsOpen}
+        onSaved={() => setConnectionsEpoch((n) => n + 1)}
       />
     </div>
   );
