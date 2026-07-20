@@ -66,3 +66,22 @@ export type MoneyPicture = {
   hasAnyData: boolean;
   baseCurrency: Currency;
 };
+
+export type RecommendationType =
+  | "debt_priority"
+  | "cut_subscription"
+  | "goal_plan"
+  | "cash_warning"
+  | "fx_note"
+  | "general";
+
+export type Recommendation = {
+  id: string;
+  conversationId: string | null;
+  type: RecommendationType;
+  summary: string;
+  rationale: string;
+  payload: unknown;
+  status: "open" | "accepted" | "dismissed";
+  createdAt: string;
+};

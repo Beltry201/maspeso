@@ -8,6 +8,7 @@ type MessageRow = {
   id: string;
   role: ChatRole;
   body: string;
+  meta_json: string | null;
 };
 
 export async function ensureMainConversation(): Promise<string> {
@@ -31,10 +32,17 @@ export async function loadMessages(
 ): Promise<ChatMessage[]> {
   const db = await getDb();
   const rows = await db.select<MessageRow[]>(
-    "SELECT id, role, body FROM message WHERE conversation_id = $1 ORDER BY created_at ASC",
+    "SELECT id, role, body, meta_json FROM message WHERE conversation_id = $1 ORDER BY created_at ASC",
     [conversationId],
   );
-  return rows.map((r) => ({ id: r.id, role: r.role, body: r.body }));
+  return rows.map((r) => ({
+    id: r.id,
+    role: r.role,
+    body: r.body,
+    meta: r.meta_json
+      ? (JSON.parse(r.meta_json) as ChatMessage["meta"])
+      : undefined,
+  }));
 }
 
 export async function appendMessages(
@@ -45,8 +53,25 @@ export async function appendMessages(
   const db = await getDb();
   for (const m of messages) {
     await db.execute(
-      `INSERT OR IGNORE INTO message (id, conversation_id, role, body) VALUES ($1, $2, $3, $4)`,
-      [m.id, conversationId, m.role, m.body],
+      `INSERT OR IGNORE INTO message (id, conversation_id, role, body, meta_json) VALUES ($1, $2, $3, $4, $5)`,
+      [
+        m.id,
+        conversationId,
+        m.role,
+        m.body,
+        m.meta ? JSON.stringify(m.meta) : null,
+      ],
     );
   }
+}
+
+export async function updateMessageMeta(
+  messageId: string,
+  meta: ChatMessage["meta"],
+): Promise<void> {
+  const db = await getDb();
+  await db.execute(`UPDATE message SET meta_json = $1 WHERE id = $2`, [
+    meta ? JSON.stringify(meta) : null,
+    messageId,
+  ]);
 }

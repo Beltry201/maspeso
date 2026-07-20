@@ -36,8 +36,9 @@ Alternativas consideradas: **Electron** (ecosistema maduro, binario pesado) vs *
 
 ## No decide (aún)
 
-- Proveedor LLM concreto.
 - Auto-update channel.
+
+Proveedor LLM: cerrado en [ADR 002](./002-llm-openai-compatible.md).
 
 ## Diferido (explícito)
 

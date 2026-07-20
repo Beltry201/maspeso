@@ -17,6 +17,12 @@ pub fn run() {
             sql: include_str!("../migrations/002_cash_on_hand.sql"),
             kind: MigrationKind::Up,
         },
+        Migration {
+            version: 3,
+            description: "recommendation",
+            sql: include_str!("../migrations/003_recommendation.sql"),
+            kind: MigrationKind::Up,
+        },
     ];
 
     tauri::Builder::default()
@@ -26,6 +32,7 @@ pub fn run() {
                 .build(),
         )
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_http::init())
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }
