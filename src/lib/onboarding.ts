@@ -151,29 +151,24 @@ export const MENU_CHIP_VALUES = new Set([
 export function menuState(
   intro?: string,
 ): { state: OnboardingState; messages: ChatMessage[] } {
-  const messages: ChatMessage[] = [];
-  if (intro) messages.push(assistant(intro));
-  messages.push(
-    assistant(
-      "Pregúntame algo (¿me alcanza este mes?) o ajusta tu foto con las opciones.",
-    ),
-  );
+  // Solo emite mensaje si hay intro concreto (ej. "Liquidez guardada").
+  // Chips + placeholder bastan para el menú silencioso — no fillers al abrir.
+  const messages: ChatMessage[] = intro ? [assistant(intro)] : [];
   return {
     state: {
       step: "menu",
       draft: {},
       inputMode: "text",
+      // Menú base reducido; ingreso/suscripciones siguen vía texto libre.
       chips: [
         {
           id: "diagnose",
           label: "Diagnóstico",
           value: "diagnose",
         },
-        { id: "income", label: "Cambiar ingreso", value: "edit_income" },
+        { id: "goal", label: "Nueva meta", value: "new_goal" },
         { id: "cash", label: "Actualizar liquidez", value: "edit_cash" },
         { id: "debt", label: "Deudas", value: "manage_debt" },
-        { id: "sub", label: "Suscripciones", value: "manage_sub" },
-        { id: "close", label: "Ver mi foto", value: "close" },
       ],
       placeholder: "¿Me alcanza este mes?",
     },

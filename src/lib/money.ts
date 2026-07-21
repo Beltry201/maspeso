@@ -1,5 +1,17 @@
 import type { Currency } from "./types";
 
+export type FxRates = {
+  USDCOP?: number;
+  MXNCOP?: number;
+  /** Unidades de MXN por 1 USD (si existe). */
+  USDMXN?: number;
+};
+
+export const DEFAULT_FX_RATES: Required<Pick<FxRates, "USDCOP" | "MXNCOP">> = {
+  USDCOP: 4000,
+  MXNCOP: 220,
+};
+
 /** Formatea montos en unidades menores → display (COP sin decimales). */
 export function formatMoney(
   amountMinor: number,
@@ -20,17 +32,42 @@ export function formatMoney(
 export function toCopMinor(
   amountMinor: number,
   currency: Currency,
-  rates: { USDCOP?: number; MXNCOP?: number },
+  rates: FxRates,
 ): number {
   if (currency === "COP") return amountMinor;
 
   const major = amountMinor / 100;
   if (currency === "USD") {
-    const rate = rates.USDCOP ?? 4000;
+    const rate = rates.USDCOP ?? DEFAULT_FX_RATES.USDCOP;
     return Math.round(major * rate);
   }
-  const rate = rates.MXNCOP ?? 220;
+  const rate = rates.MXNCOP ?? DEFAULT_FX_RATES.MXNCOP;
   return Math.round(major * rate);
+}
+
+/**
+ * Convierte a centavos de USD (base de consolidación de extractos).
+ * COP: amount_minor = pesos; USD/MXN: amount_minor = centavos.
+ */
+export function toUsdCents(
+  amountMinor: number,
+  currency: Currency,
+  rates: FxRates,
+): number {
+  if (currency === "USD") return amountMinor;
+
+  const usdCop = rates.USDCOP ?? DEFAULT_FX_RATES.USDCOP;
+  if (currency === "COP") {
+    return Math.round((amountMinor / usdCop) * 100);
+  }
+
+  // MXN → USD
+  if (rates.USDMXN && rates.USDMXN > 0) {
+    return Math.round(amountMinor / rates.USDMXN);
+  }
+  const mxnCop = rates.MXNCOP ?? DEFAULT_FX_RATES.MXNCOP;
+  const mxnMajor = amountMinor / 100;
+  return Math.round(((mxnMajor * mxnCop) / usdCop) * 100);
 }
 
 export function monthlyFromFrequency(
