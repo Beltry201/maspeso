@@ -15,11 +15,14 @@ Ver [vision](../vision.md) y [brief](../brand/01-strategic-brief.md): Sage + Car
 | Tool (conceptual) | Efecto |
 |-------------------|--------|
 | `getMoneyPicture` | Lee derivado A |
+| `getCashflow` | Historial de extractos consolidado en USD (meses + categorías) |
 | `listDebts / listSubscriptions / listIncome / listGoals / listReceivables` | Lee A |
 | `upsert*` (create/update entidades) | Escribe A tras confirmación del usuario |
 | `setAssumption` | Escribe B; declara al usuario |
 | `createRecommendation` | Persiste insight |
-| `getExchangeRate` / `setExchangeRate` | FX |
+| `getExchangeRates` | TRM oficial + referencia; upsert en ledger |
+| `calculate` / `dateMath` | Aritmética y fechas deterministas (mathjs) |
+| `webSearch` / `fetchUrl` | Internet bajo demanda (Tavily + lectura de URL) |
 
 El LLM no inventa saldos: solo opera vía tools sobre estado local.
 
@@ -52,7 +55,9 @@ El LLM no inventa saldos: solo opera vía tools sobre estado local.
 ## Decisiones de implementación (Fase 2 — CERRADA)
 
 - Multi-proveedor + Conexiones — [ADR 002](../decisions/002-llm-openai-compatible.md): xAI / Anthropic / OpenAI / custom; modelo global; keys locales.
-- Tools en runtime: lectura + `createRecommendation` + `proposeChange` (no escribe hasta Aplicar).
+- Tools en runtime: lectura (incluye `listGoals` + `getCashflow`) + `createRecommendation` + `proposeChange` (no escribe hasta Aplicar).
+- Metas (Fase 3): mutaciones `create_goal` / `update_goal` / `set_goal_plan` / `add_contribution` / `set_goal_status`; el prompt exige plan ≤ libre, realista frente al cashflow histórico, y re-plan cuando la realidad cambia.
+- Percepción del entorno: fecha/hora actual (America/Bogota) inyectada en el system prompt cada turno; `calculate` (mathjs local, cero cuentas mentales), `dateMath` (diff/add/end_of_month), `getExchangeRates` (TRM datos.gov.co + er-api, upsert en `exchange_rate`), `webSearch` (Tavily vía Conexiones → Integraciones) y `fetchUrl`.
 - Mutaciones: `MutationAction` en cliente; el LLM solo propone; el usuario confirma en chips.
 - Recomendación con `payload.mutation` → Aplicar/Descartar muta Plano A.
 - `setAssumption` formal diferido (el agente asume y declara en prosa; sin tabla B aún).

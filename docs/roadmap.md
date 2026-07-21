@@ -8,8 +8,8 @@ Estado vivo. Ninguna fase avanza sin cerrar la anterior por escrito.
 | 0 | Scaffold desktop + storage local | **CERRADA** |
 | 1 | Core: captura mínima + money picture | **CERRADA** |
 | 2 | Agente maestro v1 (diagnóstico + prioridades) | **CERRADA** |
-| 3 | Metas + plan del agente | **Siguiente** |
-| 4 | Multi-divisa completa + import de extractos | Pendiente |
+| 3 | Metas + plan del agente | **CERRADA** |
+| 4 | Multi-divisa completa + import de extractos | **CERRADA** |
 
 ## Fase -1 — Trabajo de campo documental (CERRADA)
 
@@ -34,7 +34,7 @@ Estado vivo. Ninguna fase avanza sin cerrar la anterior por escrito.
 - Skills de proyecto + `git` + remoto `Beltry201/maspeso`.
 
 **Diferido a fases posteriores (no bloquea cierre):**
-- Cifrado at-rest del SQLite → Fase 2+.
+- Cifrado at-rest del SQLite → post-v1.
 - Firmar/notarizar macOS para distribución → cuando haya canal de release.
 
 ## Fase 1 — Core money picture (CERRADA)
@@ -63,19 +63,53 @@ Estado vivo. Ninguna fase avanza sin cerrar la anterior por escrito.
 - Migración `003_recommendation`.
 
 **Diferido (no bloquea cierre):**
-- `setAssumption` como entidad B formal → cuando haga falta declarar supuestos persistentes (puede entrar en Fase 3+).
+- `setAssumption` como entidad B formal → cuando haga falta.
 - Modo offline degradado; keychain para API keys; cifrado at-rest SQLite.
-- `listGoals` / FX tools → Fases 3–4.
 
-## Fase 3 — Metas (siguiente)
+## Fase 3 — Metas (CERRADA)
 
-- Crear meta en lenguaje natural ("quiero viajar a México en junio con 8M COP").
-- Plan del agente hacia la meta; re-plan cuando la realidad cambia.
+**Hecho:**
+- Migración `004_goal_plan` (`plan_monthly_minor`).
+- Mutaciones con Aplicar: `create_goal`, `update_goal`, `set_goal_plan`, `add_contribution`, `set_goal_status`.
+- Tools: `listGoals` + meta hero en `getMoneyPicture`.
+- Foto: meta hero con progreso, plan y deadline; **Aportar** / **Ajustar plan**.
+- Menú: chip "Nueva meta" (captura NL).
 
-## Fase 4 — Multi-divisa completa + imports
+**Diferido (no bloquea):**
+- UI multi-meta, aportes automáticos.
 
-- Cuentas/ingresos/deudas en USD y MXN con tasa manual o de referencia.
-- Import CSV de extractos como acelerador de captura (no sync).
+## Fase 4 — Multi-divisa + imports (CERRADA)
+
+**Criterio de cierre:** extractos importables con confirmación; multi-cuenta; cashflow usable; entidades en USD/MXN con tasa.
+
+**Hecho (imports):**
+- Modal **Traer extracto** (Excel/CSV/pantallazo/PDF) → brief → confirmar.
+- Migraciones `005_import_ledger` + `006_bank_accounts` (universo cuenta → instrumento → extractos).
+- Cola batch (hasta 24 meses), dedupe, suscripciones editables del lote.
+- PDF con pdfjs (legacy + `streamTextContent` para WebKit/Tauri).
+- Brief: edición inline de categoría por movimiento.
+- Spec: [`docs/domains/imports.md`](domains/imports.md).
+
+**Hecho (cashflow):**
+- Barras entra/sale + categorías consolidadas en **USD**; tool `getCashflow`.
+
+**Hecho (multi-divisa):**
+- Ingreso / deuda / suscripción / meta aceptan `currency` COP|USD|MXN (USD/MXN en centavos).
+- Agente: `getExchangeRates` (TRM) antes de proponer FX; cita tasa + equivalente COP.
+- MoneyPicture en COP; cashflow de extractos en USD.
+
+**Adelantado (percepción del agente):** fecha en prompt; `calculate`, `dateMath`, `getExchangeRates`, `webSearch`/`fetchUrl`.
+
+**Diferido (no bloquea):**
+- UI de tasa FX editable a mano (hoy: TRM vía agente).
+- Reemplazar/fusionar un mes ya confirmado.
+- Convertir TC automáticamente en `Debt`.
+
+## Siguiente
+
+Uso real y pulido: agente con cashflow + metas + multi-divisa. Sin fase numerada obligatoria.
+
+- **Hecho:** shell navegable post–Fase 4 — rail Foto · Movimiento · Metas + agente dockeado (reflow, sin overlay en desktop). Ver [`docs/ux/principles.md`](ux/principles.md).
 
 ## Diferido indefinidamente
 

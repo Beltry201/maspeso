@@ -29,6 +29,18 @@ Monedas extranjeras de primera clase; **consolidación siempre en COP** con mont
 - Sin feed FX obligatorio; manual/reference OK.
 - No "modo viajero" separado.
 
+## Decisiones de implementación (percepción del agente)
+
+- Fuente `reference` resuelta: tool `getExchangeRates` consulta **TRM oficial USD/COP** (Superfinanciera vía datos.gov.co, sin key) + USD/MXN de referencia (open.er-api.com); MXN/COP se cruza. Upsert en `exchange_rate` con `asOf` + `source`.
+- La foto (MoneyPicture / obligaciones) consolida en **COP**; el cashflow de extractos (gráficas + `getCashflow`) consolida en **USD** para comparar bancos/divisas en un solo eje.
+- La foto usa las tasas guardadas del ledger (fallback a defaults si nunca se consultó).
+- El agente cita siempre tasa + fecha + fuente al convertir.
+
+## Decisiones de implementación (entidades)
+
+- Mutaciones `update_income` / `create_debt` / `create_subscription` / `create_goal` (y sus updates) aceptan `currency` COP|USD|MXN.
+- Unidades: COP = pesos enteros; USD/MXN = centavos. El agente debe llamar `getExchangeRates` y citar TRM + equivalente COP al proponer.
+
 ## Aún abiertos
 
-- Fuente `reference` (API) en Fase 4; v1 puede ser solo manual.
+- UI de tasa FX editable a mano (hoy: TRM vía agente / `getExchangeRates`).

@@ -33,9 +33,9 @@ Ingresos (salario + variables) · Por cobrar · Deudas/créditos · Servicios/su
 - **Datos:** SQLite local (verdad del dinero en la máquina del usuario)
 - **Agente:** LLM remoto con contexto mínimo; ledger nunca es la fuente en la nube
 
-## Fase actual: Fase 3 (metas + plan del agente)
+## Fase actual: post–Fase 4
 
-Fases 0–2 **cerradas**. Siguiente: metas en lenguaje natural y plan del agente. Agente maestro v1: LLM multi-proveedor, tools, mutaciones con Aplicar. Leer `docs/domains/master-agent.md`, `docs/domains/goals.md`, ADR 002.
+Fases 0–4 **cerradas**. Imports (universo de cuentas + batch), cashflow en USD, multi-divisa en entidades vía agente. Siguiente: uso real y pulido. Leer `docs/domains/imports.md`, `docs/domains/currencies.md`, `docs/roadmap.md`.
 
 ## Documentación canónica (leer antes de diseñar/implementar)
 

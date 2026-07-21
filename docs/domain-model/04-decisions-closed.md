@@ -16,12 +16,12 @@
 | Deuda educativa | `DebtKind.education` | Narrativa real CO; sin módulo ICETEX especial |
 | Intereses | `interestNote` texto libre opcional | Usuario no sabe TEA; agente puede estimar después |
 | Liquidez / runway | Campo opcional en Profile o Account simple `cashOnHand` | Si no hay, runway marcado incompleto |
+| Cuentas múltiples | **Entran por imports** (Fase 4): `bank_account` → `instrument` (débito/crédito/wallet) anclan extractos; **no** open banking ni reemplazan `cashOnHand`/runway | Ver [imports](../domains/imports.md) |
 
 ## Aún abiertos (no bloquean schema)
 
 | Tema | Nota |
 |------|------|
-| ¿Account multi-cuenta o solo `cashOnHand`? | Preferencia v1: un `cashOnHand` + moneda; cuentas múltiples post-v1 |
 | Orden de ataque deudas: avalanche vs snowball | Lógica del agente; usuario puede preferir; no enum de schema |
 | Persistencia de MoneyPicture | Cache OK; invalidar al mutar A |
 | Cifrado en reposo del SQLite | ADR / Fase 0 scaffold |

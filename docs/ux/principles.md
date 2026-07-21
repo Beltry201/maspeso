@@ -20,11 +20,17 @@ Cada vista tiene **un propósito**, un headline mental y una acción primaria.
 | Pantalla | Job |
 |----------|-----|
 | Foto del dinero | Entender la situación ahora |
+| Movimiento | Ver cómo entra y sale la plata en los extractos |
+| Obligaciones | Ver deudas y suscripciones; marcar al día este mes |
 | Agente | Obtener prioridad / plan / registrar con ayuda |
 | Metas | Ver avance hacia algo concreto |
 | Edición puntual | Corregir un hecho que el agente pidió |
 
+En la foto, “Próximas obligaciones” es el acceso a la sección; el preview solo lista las **pendientes** del mes (no marcadas como pagadas ni actualizadas).
+
 Evitar dashboards-de-marketing con 6 KPI cards en el primer viewport.
+
+**Shell:** rail de navegación a la izquierda (Foto · Movimiento · Metas); el agente se dockea a la derecha en desktop y **reflowea** el canvas — nunca lo tapa con overlay. En ventana estrecha el agente vuelve a Sheet. Import y Conexiones son acciones secundarias del rail, no destinos.
 
 ## Anti-mega-form
 
