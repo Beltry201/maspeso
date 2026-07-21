@@ -1,0 +1,190 @@
+import { getDb } from "../db";
+import { newId } from "../ids";
+import type {
+  BankAccount,
+  BankAccountWithInstruments,
+  Currency,
+  Instrument,
+  InstrumentKind,
+} from "../types";
+
+/** Bancos frecuentes CO para el picker (el usuario puede escribir otro). */
+export const INSTITUTION_SUGGESTIONS = [
+  "Bancolombia",
+  "Davivienda",
+  "Banco de Bogotá",
+  "BBVA",
+  "Nequi",
+  "Daviplata",
+  "Nu",
+  "Lulo Bank",
+  "Scotiabank Colpatria",
+] as const;
+
+type AccountRow = {
+  id: string;
+  institution: string;
+  label: string | null;
+  currency: Currency;
+  archived_at: string | null;
+};
+
+type InstrumentRow = {
+  id: string;
+  bank_account_id: string;
+  kind: InstrumentKind;
+  label: string;
+  last4: string | null;
+  archived_at: string | null;
+};
+
+function mapAccount(row: AccountRow): BankAccount {
+  return {
+    id: row.id,
+    institution: row.institution,
+    label: row.label,
+    currency: row.currency,
+    archivedAt: row.archived_at,
+  };
+}
+
+function mapInstrument(row: InstrumentRow): Instrument {
+  return {
+    id: row.id,
+    bankAccountId: row.bank_account_id,
+    kind: row.kind,
+    label: row.label,
+    last4: row.last4,
+    archivedAt: row.archived_at,
+  };
+}
+
+export async function listBankAccounts(): Promise<
+  BankAccountWithInstruments[]
+> {
+  const db = await getDb();
+  const accounts = await db.select<AccountRow[]>(
+    "SELECT * FROM bank_account WHERE archived_at IS NULL ORDER BY created_at",
+  );
+  const instruments = await db.select<InstrumentRow[]>(
+    "SELECT * FROM instrument WHERE archived_at IS NULL ORDER BY created_at",
+  );
+  const byAccount = new Map<string, Instrument[]>();
+  for (const row of instruments) {
+    const list = byAccount.get(row.bank_account_id) ?? [];
+    list.push(mapInstrument(row));
+    byAccount.set(row.bank_account_id, list);
+  }
+  return accounts.map((a) => ({
+    ...mapAccount(a),
+    instruments: byAccount.get(a.id) ?? [],
+  }));
+}
+
+export async function getInstrument(id: string): Promise<Instrument | null> {
+  const db = await getDb();
+  const rows = await db.select<InstrumentRow[]>(
+    "SELECT * FROM instrument WHERE id = $1",
+    [id],
+  );
+  const row = rows[0];
+  return row ? mapInstrument(row) : null;
+}
+
+/** Crea la cuenta con sus dos instrumentos por defecto (débito + crédito). */
+export async function createBankAccount(input: {
+  institution: string;
+  currency?: Currency;
+  label?: string | null;
+}): Promise<BankAccountWithInstruments> {
+  const db = await getDb();
+  const id = newId();
+  const currency = input.currency ?? "COP";
+  const label = input.label?.trim() || null;
+
+  await db.execute(
+    `INSERT INTO bank_account (id, institution, label, currency)
+     VALUES ($1, $2, $3, $4)`,
+    [id, input.institution.trim(), label, currency],
+  );
+
+  const instruments: Instrument[] = [];
+  for (const kind of ["debit", "credit"] as const) {
+    const instId = newId();
+    const instLabel = kind === "debit" ? "Débito" : "Crédito";
+    await db.execute(
+      `INSERT INTO instrument (id, bank_account_id, kind, label)
+       VALUES ($1, $2, $3, $4)`,
+      [instId, id, kind, instLabel],
+    );
+    instruments.push({
+      id: instId,
+      bankAccountId: id,
+      kind,
+      label: instLabel,
+      last4: null,
+      archivedAt: null,
+    });
+  }
+
+  return {
+    id,
+    institution: input.institution.trim(),
+    label,
+    currency,
+    archivedAt: null,
+    instruments,
+  };
+}
+
+export async function archiveInstrument(id: string): Promise<void> {
+  const db = await getDb();
+  await db.execute(
+    `UPDATE instrument SET archived_at = datetime('now'), updated_at = datetime('now')
+     WHERE id = $1 AND archived_at IS NULL`,
+    [id],
+  );
+}
+
+export async function archiveBankAccount(id: string): Promise<void> {
+  const db = await getDb();
+  await db.execute(
+    `UPDATE bank_account SET archived_at = datetime('now'), updated_at = datetime('now')
+     WHERE id = $1 AND archived_at IS NULL`,
+    [id],
+  );
+}
+
+/** Meses ya confirmados para un instrumento (dedupe por periodo). */
+export async function confirmedMonthsFor(
+  instrumentId: string,
+): Promise<Set<string>> {
+  const db = await getDb();
+  const rows = await db.select<{ period_month: string }[]>(
+    `SELECT period_month FROM import_batch
+     WHERE instrument_id = $1 AND status = 'confirmed'`,
+    [instrumentId],
+  );
+  return new Set(rows.map((r) => r.period_month));
+}
+
+/** ¿Este archivo exacto ya fue confirmado? */
+export async function isFileAlreadyImported(
+  fileHash: string,
+): Promise<boolean> {
+  const db = await getDb();
+  const rows = await db.select<{ c: number }[]>(
+    `SELECT COUNT(*) AS c FROM import_batch
+     WHERE file_hash = $1 AND status = 'confirmed'`,
+    [fileHash],
+  );
+  return (rows[0]?.c ?? 0) > 0;
+}
+
+export async function hashFile(file: File): Promise<string> {
+  const buf = await file.arrayBuffer();
+  const digest = await crypto.subtle.digest("SHA-256", buf);
+  return [...new Uint8Array(digest)]
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
