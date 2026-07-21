@@ -5,6 +5,7 @@ export type ConnectionId =
   | "anthropic"
   | "openai"
   | "custom_openai"
+  | "tavily"
   | "gmail";
 
 export type ConnectionKind = "llm" | "integration";
@@ -58,6 +59,14 @@ export const CONNECTION_DEFS: ConnectionDef[] = [
     description: "OpenRouter, Groq u otro proxy con la misma API.",
     keyHint: "API key del proxy",
     hasBaseUrl: true,
+  },
+  {
+    id: "tavily",
+    kind: "integration",
+    label: "Búsqueda web (Tavily)",
+    description:
+      "Deja que el agente busque en internet bajo demanda. Key gratis en tavily.com.",
+    keyHint: "tvly-…",
   },
   {
     id: "gmail",

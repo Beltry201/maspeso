@@ -1,15 +1,22 @@
 import { newId } from "../ids";
 import {
+  addContribution,
   archiveDebt,
   createDebt,
+  createGoal,
   createSubscription,
   deactivateSubscription,
   getDebt,
+  getGoal,
   getSubscription,
   listActiveDebts,
   listActiveSubscriptions,
+  listGoals,
+  setGoalPlan,
+  setGoalStatus,
   updateCashOnHand,
   updateDebt,
+  updateGoal,
   updatePrimaryIncome,
   updateSubscription,
 } from "../ledger";
@@ -18,6 +25,8 @@ import type {
   Currency,
   Debt,
   DebtKind,
+  Goal,
+  GoalStatus,
   IncomeFrequency,
   Subscription,
   SubscriptionCycle,
@@ -29,6 +38,7 @@ export type MutationAction =
       op: "update_income";
       amountMinor: number;
       frequency?: IncomeFrequency;
+      currency?: Currency;
     }
   | {
       op: "update_cash";
@@ -41,6 +51,7 @@ export type MutationAction =
       balanceMinor: number;
       kind?: DebtKind;
       minPaymentMinor?: number | null;
+      currency?: Currency;
     }
   | {
       op: "update_debt";
@@ -48,6 +59,7 @@ export type MutationAction =
       label?: string;
       balanceMinor?: number;
       minPaymentMinor?: number | null;
+      currency?: Currency;
     }
   | { op: "archive_debt"; id: string }
   | {
@@ -55,14 +67,36 @@ export type MutationAction =
       label: string;
       amountMinor: number;
       cycle?: SubscriptionCycle;
+      currency?: Currency;
     }
   | {
       op: "update_subscription";
       id: string;
       label?: string;
       amountMinor?: number;
+      currency?: Currency;
+      cycle?: SubscriptionCycle;
     }
-  | { op: "deactivate_subscription"; id: string };
+  | { op: "deactivate_subscription"; id: string }
+  | {
+      op: "create_goal";
+      title: string;
+      targetAmountMinor: number;
+      currency?: Currency;
+      /** ISO YYYY-MM-DD */
+      deadline?: string | null;
+    }
+  | {
+      op: "update_goal";
+      id: string;
+      title?: string;
+      targetAmountMinor?: number;
+      deadline?: string | null;
+      currency?: Currency;
+    }
+  | { op: "set_goal_plan"; id: string; planMonthlyMinor: number | null }
+  | { op: "add_contribution"; id: string; amountMinor: number; note?: string }
+  | { op: "set_goal_status"; id: string; status: GoalStatus };
 
 export type PendingChange = {
   id: string;
@@ -81,6 +115,7 @@ const FREQ = new Set(["weekly", "biweekly", "monthly", "irregular"]);
 const DEBT_KIND = new Set(["credit_card", "student", "consumer", "other"]);
 const CYCLE = new Set(["weekly", "monthly", "yearly"]);
 const CURRENCY = new Set(["COP", "USD", "MXN"]);
+const GOAL_STATUS = new Set(["active", "paused", "completed"]);
 
 /** Resuelve deuda por UUID o por nombre (el LLM a menudo manda el label). */
 export async function findDebt(ref: string): Promise<Debt | null> {
@@ -140,6 +175,35 @@ async function findSubInText(text?: string | null): Promise<Subscription | null>
   const hits = subs
     .filter((s) => hay.includes(s.label.toLowerCase()))
     .sort((a, b) => b.label.length - a.label.length);
+  return hits[0] ?? null;
+}
+
+/** Resuelve meta por UUID o por título (exacto → parcial). */
+export async function findGoal(ref: string): Promise<Goal | null> {
+  const trimmed = ref.trim();
+  if (!trimmed) return null;
+  const byId = await getGoal(trimmed);
+  if (byId) return byId;
+
+  const goals = await listGoals();
+  const needle = trimmed.toLowerCase();
+  const exact = goals.find((g) => g.title.toLowerCase() === needle);
+  if (exact) return exact;
+  const partial = goals.find(
+    (g) =>
+      g.title.toLowerCase().includes(needle) ||
+      needle.includes(g.title.toLowerCase()),
+  );
+  return partial ?? null;
+}
+
+async function findGoalInText(text?: string | null): Promise<Goal | null> {
+  if (!text?.trim()) return null;
+  const goals = await listGoals();
+  const hay = text.toLowerCase();
+  const hits = goals
+    .filter((g) => hay.includes(g.title.toLowerCase()))
+    .sort((a, b) => b.title.length - a.title.length);
   return hits[0] ?? null;
 }
 
@@ -242,6 +306,49 @@ export async function canonicalizeMutation(
       }
       return { ok: true, action: { ...action, id: sub.id } };
     }
+    case "update_goal": {
+      // No resolver por hint del chat: eso convertía "nueva meta" en update de la vieja.
+      const byId = await getGoal(action.id);
+      const byTitle = action.title ? await findGoal(action.title) : null;
+      const goal = byId ?? (await findGoal(action.id)) ?? byTitle;
+      if (!goal) {
+        const names = (await listGoals()).map((g) => g.title).join(", ");
+        return {
+          ok: false,
+          error: names
+            ? `Meta no encontrada. Activas: ${names}. Para una meta NUEVA usa op create_goal (no update_goal).`
+            : "No hay metas. Usa create_goal para la primera.",
+        };
+      }
+      const renaming =
+        !!action.title &&
+        action.title.toLowerCase() !== goal.title.toLowerCase() &&
+        !!byId;
+      return {
+        ok: true,
+        action: {
+          ...action,
+          id: goal.id,
+          title: renaming ? action.title : undefined,
+        },
+      };
+    }
+    case "set_goal_plan":
+    case "add_contribution":
+    case "set_goal_status": {
+      const goal =
+        (await findGoal(action.id)) ?? (await findGoalInText(hint));
+      if (!goal) {
+        const names = (await listGoals()).map((g) => g.title).join(", ");
+        return {
+          ok: false,
+          error: names
+            ? `Meta no encontrada. Existen: ${names}. Usa id de listGoals o el título exacto.`
+            : "No hay metas creadas todavía.",
+        };
+      }
+      return { ok: true, action: { ...action, id: goal.id } };
+    }
     default:
       return { ok: true, action };
   }
@@ -249,35 +356,78 @@ export async function canonicalizeMutation(
 
 export function describeMutation(action: MutationAction): string {
   switch (action.op) {
-    case "update_income":
-      return `Ingreso principal → ${formatMoney(action.amountMinor, "COP")}${
+    case "update_income": {
+      const ccy = action.currency ?? "COP";
+      return `Ingreso principal → ${formatMoney(action.amountMinor, ccy)}${
         action.frequency ? ` (${action.frequency})` : ""
       }`;
+    }
     case "update_cash":
       if (action.amountMinor == null) return "Borrar liquidez a mano";
       return `Liquidez → ${formatMoney(action.amountMinor, action.currency ?? "COP")}`;
-    case "create_debt":
-      return `Sumar deuda "${action.label}" · ${formatMoney(action.balanceMinor, "COP")}`;
+    case "create_debt": {
+      const ccy = action.currency ?? "COP";
+      return `Sumar deuda "${action.label}" · ${formatMoney(action.balanceMinor, ccy)}`;
+    }
     case "update_debt": {
+      const ccy = action.currency ?? "COP";
       const bits = [
         action.balanceMinor != null
-          ? `saldo ${formatMoney(action.balanceMinor, "COP")}`
+          ? `saldo ${formatMoney(action.balanceMinor, ccy)}`
           : null,
         action.minPaymentMinor != null
-          ? `cuota ${formatMoney(action.minPaymentMinor, "COP")}`
+          ? `cuota ${formatMoney(action.minPaymentMinor, ccy)}`
           : null,
+        action.currency ? action.currency : null,
         action.label ? `nombre "${action.label}"` : null,
       ].filter(Boolean);
       return `Actualizar deuda${bits.length ? `: ${bits.join(" · ")}` : ""}`;
     }
     case "archive_debt":
       return "Quitar deuda de la foto";
-    case "create_subscription":
-      return `Sumar fijo "${action.label}" · ${formatMoney(action.amountMinor, "COP")}`;
+    case "create_subscription": {
+      const ccy = action.currency ?? "COP";
+      return `Sumar fijo "${action.label}" · ${formatMoney(action.amountMinor, ccy)}`;
+    }
     case "update_subscription":
       return "Actualizar suscripción";
     case "deactivate_subscription":
       return "Quitar suscripción de fijos";
+    case "create_goal":
+      return `Crear meta "${action.title}" · ${formatMoney(action.targetAmountMinor, action.currency ?? "COP")}${
+        action.deadline ? ` · para ${action.deadline}` : ""
+      }`;
+    case "update_goal": {
+      const ccy = action.currency ?? "COP";
+      const bits = [
+        action.targetAmountMinor != null
+          ? `target ${formatMoney(action.targetAmountMinor, ccy)}`
+          : null,
+        action.deadline !== undefined
+          ? action.deadline
+            ? `fecha ${action.deadline}`
+            : "sin fecha"
+          : null,
+        action.currency ? action.currency : null,
+        action.title ? `nombre "${action.title}"` : null,
+      ].filter(Boolean);
+      return `Actualizar meta${bits.length ? `: ${bits.join(" · ")}` : ""}`;
+    }
+    case "set_goal_plan":
+      return action.planMonthlyMinor == null
+        ? "Quitar plan de aportes"
+        : `Plan: ahorrar ${formatMoney(action.planMonthlyMinor, "COP")}/mes`;
+    case "add_contribution":
+      return `Aportar ${formatMoney(action.amountMinor, "COP")} a la meta`;
+    case "set_goal_status": {
+      const label =
+        action.status === "paused"
+          ? "Pausar meta"
+          : action.status === "completed"
+            ? "Marcar meta cumplida"
+            : "Reactivar meta";
+      return label;
+    }
   }
 }
 
@@ -295,13 +445,15 @@ export async function applyMutation(
         if (act.amountMinor <= 0) {
           return { ok: false, error: "Monto de ingreso inválido" };
         }
+        const ccy = act.currency ?? "COP";
         await updatePrimaryIncome({
           amountMinor: act.amountMinor,
           frequency: act.frequency,
+          currency: act.currency,
         });
         return {
           ok: true,
-          message: `Ingreso actualizado a ${formatMoney(act.amountMinor, "COP")}.`,
+          message: `Ingreso actualizado a ${formatMoney(act.amountMinor, ccy)}.`,
         };
       }
       case "update_cash": {
@@ -328,12 +480,12 @@ export async function applyMutation(
           label: act.label.trim(),
           kind: act.kind ?? "consumer",
           balanceMinor: act.balanceMinor,
-          currency: "COP",
+          currency: act.currency ?? "COP",
           minPaymentMinor: act.minPaymentMinor ?? null,
         });
         return {
           ok: true,
-          message: `Deuda "${debt.label}" sumada (${formatMoney(debt.balanceMinor)}).`,
+          message: `Deuda "${debt.label}" sumada (${formatMoney(debt.balanceMinor, debt.currency)}).`,
         };
       }
       case "update_debt": {
@@ -343,11 +495,13 @@ export async function applyMutation(
           label: act.label,
           balanceMinor: act.balanceMinor,
           minPaymentMinor: act.minPaymentMinor,
+          currency: act.currency,
         });
         const shown = act.label ?? current.label;
+        const ccy = act.currency ?? current.currency;
         const balanceNote =
           act.balanceMinor != null
-            ? ` Saldo: ${formatMoney(act.balanceMinor, current.currency)}.`
+            ? ` Saldo: ${formatMoney(act.balanceMinor, ccy)}.`
             : "";
         return {
           ok: true,
@@ -370,12 +524,12 @@ export async function applyMutation(
         const sub = await createSubscription({
           label: act.label.trim(),
           amountMinor: act.amountMinor,
-          currency: "COP",
+          currency: act.currency ?? "COP",
           cycle: act.cycle ?? "monthly",
         });
         return {
           ok: true,
-          message: `"${sub.label}" sumada a tus fijos.`,
+          message: `"${sub.label}" sumada a tus fijos (${formatMoney(sub.amountMinor, sub.currency)}).`,
         };
       }
       case "update_subscription": {
@@ -384,6 +538,8 @@ export async function applyMutation(
         await updateSubscription(act.id, {
           label: act.label,
           amountMinor: act.amountMinor,
+          currency: act.currency,
+          cycle: act.cycle,
         });
         return {
           ok: true,
@@ -398,6 +554,81 @@ export async function applyMutation(
           ok: true,
           message: `"${current.label}" ya no cuenta en tus fijos.`,
         };
+      }
+      case "create_goal": {
+        if (!act.title.trim() || act.targetAmountMinor <= 0) {
+          return { ok: false, error: "Meta incompleta" };
+        }
+        const goal = await createGoal({
+          title: act.title.trim(),
+          targetAmountMinor: act.targetAmountMinor,
+          currency: act.currency ?? "COP",
+          deadline: act.deadline ?? null,
+        });
+        return {
+          ok: true,
+          message: `Meta "${goal.title}" creada (${formatMoney(goal.targetAmountMinor, goal.currency)}${
+            goal.deadline ? `, para ${goal.deadline}` : ""
+          }).`,
+        };
+      }
+      case "update_goal": {
+        const current = await getGoal(act.id);
+        if (!current) return { ok: false, error: "Meta no encontrada" };
+        await updateGoal(act.id, {
+          title: act.title,
+          targetAmountMinor: act.targetAmountMinor,
+          deadline: act.deadline,
+          currency: act.currency,
+        });
+        return {
+          ok: true,
+          message: `Meta "${act.title ?? current.title}" actualizada.`,
+        };
+      }
+      case "set_goal_plan": {
+        const current = await getGoal(act.id);
+        if (!current) return { ok: false, error: "Meta no encontrada" };
+        await setGoalPlan(act.id, act.planMonthlyMinor);
+        return {
+          ok: true,
+          message:
+            act.planMonthlyMinor == null
+              ? `Plan de "${current.title}" borrado.`
+              : `Plan listo: ${formatMoney(act.planMonthlyMinor, "COP")}/mes hacia "${current.title}".`,
+        };
+      }
+      case "add_contribution": {
+        if (act.amountMinor <= 0) {
+          return { ok: false, error: "Monto de aporte inválido" };
+        }
+        const current = await getGoal(act.id);
+        if (!current) return { ok: false, error: "Meta no encontrada" };
+        await addContribution({
+          goalId: act.id,
+          amountMinor: act.amountMinor,
+          note: act.note ?? null,
+        });
+        const after = await getGoal(act.id);
+        const done = after?.status === "completed";
+        return {
+          ok: true,
+          message: done
+            ? `Aporte registrado. ¡"${current.title}" cumplida!`
+            : `Aporte de ${formatMoney(act.amountMinor, current.currency)} a "${current.title}" registrado.`,
+        };
+      }
+      case "set_goal_status": {
+        const current = await getGoal(act.id);
+        if (!current) return { ok: false, error: "Meta no encontrada" };
+        await setGoalStatus(act.id, act.status);
+        const verb =
+          act.status === "paused"
+            ? "pausada"
+            : act.status === "completed"
+              ? "marcada como cumplida"
+              : "reactivada";
+        return { ok: true, message: `Meta "${current.title}" ${verb}.` };
       }
     }
   } catch (err) {
@@ -440,7 +671,11 @@ export function parseMutationAction(
         typeof raw.frequency === "string" && FREQ.has(raw.frequency)
           ? (raw.frequency as IncomeFrequency)
           : undefined;
-      return { op, amountMinor, frequency };
+      const currency =
+        typeof raw.currency === "string" && CURRENCY.has(raw.currency)
+          ? (raw.currency as Currency)
+          : undefined;
+      return { op, amountMinor, frequency, currency };
     }
     case "update_cash": {
       if (raw.amountMinor === null) {
@@ -466,11 +701,16 @@ export function parseMutationAction(
         raw.minPaymentMinor === null || raw.minPaymentMinor === undefined
           ? null
           : num(raw.minPaymentMinor);
+      const currency =
+        typeof raw.currency === "string" && CURRENCY.has(raw.currency)
+          ? (raw.currency as Currency)
+          : undefined;
       return {
         op,
         label,
         balanceMinor,
         kind,
+        currency,
         minPaymentMinor:
           minPaymentMinor != null && minPaymentMinor > 0
             ? minPaymentMinor
@@ -484,6 +724,10 @@ export function parseMutationAction(
       // id o label sirven como referencia (el modelo a menudo manda el nombre)
       const ref = id || label;
       if (!ref) return null;
+      const currency =
+        typeof raw.currency === "string" && CURRENCY.has(raw.currency)
+          ? (raw.currency as Currency)
+          : undefined;
       return {
         op,
         id: ref,
@@ -493,6 +737,7 @@ export function parseMutationAction(
           raw.minPaymentMinor === null
             ? null
             : (num(raw.minPaymentMinor) ?? undefined),
+        currency,
       };
     }
     case "archive_debt": {
@@ -510,7 +755,11 @@ export function parseMutationAction(
         typeof raw.cycle === "string" && CYCLE.has(raw.cycle)
           ? (raw.cycle as SubscriptionCycle)
           : "monthly";
-      return { op, label, amountMinor, cycle };
+      const currency =
+        typeof raw.currency === "string" && CURRENCY.has(raw.currency)
+          ? (raw.currency as Currency)
+          : undefined;
+      return { op, label, amountMinor, cycle, currency };
     }
     case "update_subscription": {
       const id = typeof raw.id === "string" ? raw.id.trim() : "";
@@ -518,11 +767,21 @@ export function parseMutationAction(
         typeof raw.label === "string" ? raw.label.trim() : undefined;
       const ref = id || label;
       if (!ref) return null;
+      const currency =
+        typeof raw.currency === "string" && CURRENCY.has(raw.currency)
+          ? (raw.currency as Currency)
+          : undefined;
+      const cycle =
+        typeof raw.cycle === "string" && CYCLE.has(raw.cycle)
+          ? (raw.cycle as SubscriptionCycle)
+          : undefined;
       return {
         op,
         id: ref,
         label,
         amountMinor: num(raw.amountMinor) ?? undefined,
+        currency,
+        cycle,
       };
     }
     case "deactivate_subscription": {
@@ -532,9 +791,92 @@ export function parseMutationAction(
       const ref = id || label;
       return ref ? { op, id: ref } : null;
     }
+    case "create_goal": {
+      const title = typeof raw.title === "string" ? raw.title.trim() : "";
+      const targetAmountMinor = num(raw.targetAmountMinor);
+      if (!title || targetAmountMinor == null || targetAmountMinor <= 0) {
+        return null;
+      }
+      const currency =
+        typeof raw.currency === "string" && CURRENCY.has(raw.currency)
+          ? (raw.currency as Currency)
+          : "COP";
+      return {
+        op,
+        title,
+        targetAmountMinor,
+        currency,
+        deadline: parseDeadline(raw.deadline),
+      };
+    }
+    case "update_goal": {
+      const id = typeof raw.id === "string" ? raw.id.trim() : "";
+      const title =
+        typeof raw.title === "string" ? raw.title.trim() : undefined;
+      const ref = id || title;
+      if (!ref) return null;
+      const currency =
+        typeof raw.currency === "string" && CURRENCY.has(raw.currency)
+          ? (raw.currency as Currency)
+          : undefined;
+      return {
+        op,
+        id: ref,
+        title,
+        targetAmountMinor: num(raw.targetAmountMinor) ?? undefined,
+        deadline:
+          raw.deadline === undefined ? undefined : parseDeadline(raw.deadline),
+        currency,
+      };
+    }
+    case "set_goal_plan": {
+      const id = typeof raw.id === "string" ? raw.id.trim() : "";
+      const titleRef =
+        typeof raw.title === "string" ? raw.title.trim() : "";
+      const ref = id || titleRef;
+      if (!ref) return null;
+      if (raw.planMonthlyMinor === null) {
+        return { op, id: ref, planMonthlyMinor: null };
+      }
+      const planMonthlyMinor = num(raw.planMonthlyMinor);
+      if (planMonthlyMinor == null || planMonthlyMinor <= 0) return null;
+      return { op, id: ref, planMonthlyMinor };
+    }
+    case "add_contribution": {
+      const id = typeof raw.id === "string" ? raw.id.trim() : "";
+      const titleRef =
+        typeof raw.title === "string" ? raw.title.trim() : "";
+      const ref = id || titleRef;
+      const amountMinor = num(raw.amountMinor);
+      if (!ref || amountMinor == null || amountMinor <= 0) return null;
+      const note =
+        typeof raw.note === "string" && raw.note.trim()
+          ? raw.note.trim()
+          : undefined;
+      return { op, id: ref, amountMinor, note };
+    }
+    case "set_goal_status": {
+      const id = typeof raw.id === "string" ? raw.id.trim() : "";
+      const titleRef =
+        typeof raw.title === "string" ? raw.title.trim() : "";
+      const ref = id || titleRef;
+      const status =
+        typeof raw.status === "string" && GOAL_STATUS.has(raw.status)
+          ? (raw.status as GoalStatus)
+          : null;
+      if (!ref || !status) return null;
+      return { op, id: ref, status };
+    }
     default:
       return null;
   }
+}
+
+/** Acepta YYYY-MM-DD; cualquier otra cosa → null (sin fecha). */
+function parseDeadline(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  return /^\d{4}-\d{2}-\d{2}$/.test(trimmed) ? trimmed : null;
 }
 
 export function makePendingChange(input: {

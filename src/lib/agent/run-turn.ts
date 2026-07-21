@@ -5,7 +5,7 @@ import { hasUsableLlm, loadSelectedModel, resolveActiveLlm } from "./models";
 import type { PendingChange } from "./mutations";
 import type { ChatCompletionMessage } from "./openai";
 import { listOpenRecommendations } from "./recommendations";
-import { MASTER_AGENT_SYSTEM_PROMPT } from "./system-prompt";
+import { buildSystemPrompt } from "./system-prompt";
 import { AGENT_TOOLS, executeTool } from "./tools";
 
 const MAX_TOOL_ROUNDS = 8;
@@ -69,7 +69,7 @@ export async function runAgentTurn(input: {
   input.handlers?.onAssistantStart?.(placeholder);
 
   const history: ChatCompletionMessage[] = [
-    { role: "system", content: MASTER_AGENT_SYSTEM_PROMPT },
+    { role: "system", content: buildSystemPrompt() },
     ...input.recentMessages.slice(-12).map((m) => ({
       role: m.role as "user" | "assistant",
       content: m.body,

@@ -1,12 +1,21 @@
+import { loadCashflowSnapshot } from "../cashflow";
 import { formatMoney } from "../money";
 import { computeMoneyPicture } from "../money-picture";
 import {
   listActiveDebts,
   listActiveIncome,
   listActiveSubscriptions,
+  listGoals,
   loadLedgerSnapshot,
 } from "../ledger";
 import type { RecommendationType } from "../types";
+import {
+  calculate,
+  dateMath,
+  fetchUrl,
+  getRatesWithCache,
+  webSearch,
+} from "./environment";
 import {
   canonicalizeMutation,
   describeMutation,
@@ -34,6 +43,11 @@ const MUTATION_OP_ENUM = [
   "create_subscription",
   "update_subscription",
   "deactivate_subscription",
+  "create_goal",
+  "update_goal",
+  "set_goal_plan",
+  "add_contribution",
+  "set_goal_status",
 ] as const;
 
 export const AGENT_TOOLS: ToolDef[] = [
@@ -43,6 +57,15 @@ export const AGENT_TOOLS: ToolDef[] = [
       name: "getMoneyPicture",
       description:
         "Lee la foto del dinero: libre este mes, runway, ingresos, obligaciones y top 3 próximos.",
+      parameters: { type: "object", properties: {}, additionalProperties: false },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "getCashflow",
+      description:
+        "Lee el historial real de extractos: entra/sale por mes y top categorías, consolidado en USD (todos los bancos/tarjetas/divisas). Úsala para diagnósticos con datos reales, fugas por categoría y para calibrar planes de metas (cuánto suele sobrar de verdad).",
       parameters: { type: "object", properties: {}, additionalProperties: false },
     },
   },
@@ -69,6 +92,105 @@ export const AGENT_TOOLS: ToolDef[] = [
       name: "listIncome",
       description: "Lista ingresos activos.",
       parameters: { type: "object", properties: {}, additionalProperties: false },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "listGoals",
+      description:
+        "Lista metas (target, ahorrado, restante, plan mensual, deadline, status).",
+      parameters: { type: "object", properties: {}, additionalProperties: false },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "calculate",
+      description:
+        "Evalúa una expresión matemática de forma exacta (mathjs). ÚSALA SIEMPRE para aritmética con plata: sumas, divisiones, porcentajes, intereses. Ej: '8000000 / 11' o '4200000 * 0.028'. NUNCA hagas cuentas mentales.",
+      parameters: {
+        type: "object",
+        properties: {
+          expression: {
+            type: "string",
+            description: "Expresión, ej. '(8000000 - 1200000) / 10'",
+          },
+        },
+        required: ["expression"],
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "dateMath",
+      description:
+        "Cuentas de fechas exactas. op=today (fecha actual), diff (días/meses entre from y to), add (date + amount unit), end_of_month (fin de mes de date). Fechas en YYYY-MM-DD. Úsala para plazos de metas, días hasta un pago, etc.",
+      parameters: {
+        type: "object",
+        properties: {
+          op: {
+            type: "string",
+            enum: ["today", "diff", "add", "end_of_month"],
+          },
+          from: { type: "string", description: "YYYY-MM-DD (diff)" },
+          to: { type: "string", description: "YYYY-MM-DD (diff)" },
+          date: { type: "string", description: "YYYY-MM-DD (add/end_of_month)" },
+          amount: { type: "number", description: "Cantidad a sumar (add)" },
+          unit: {
+            type: "string",
+            enum: ["days", "weeks", "months", "years"],
+          },
+        },
+        required: ["op"],
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "getExchangeRates",
+      description:
+        "Consulta tasas en vivo: TRM oficial USD/COP (Superfinanciera vía datos.gov.co) + MXN de referencia. Guarda las tasas en el ledger local. Úsala SIEMPRE antes de convertir monedas y cita tasa + fecha + fuente.",
+      parameters: { type: "object", properties: {}, additionalProperties: false },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "webSearch",
+      description:
+        "Busca en internet (Tavily) cuando necesites info externa: precios de vuelos/arriendos, noticias económicas, qué es X entidad, etc. Requiere key de Tavily en Conexiones; si falta, dile al usuario cómo conectarla.",
+      parameters: {
+        type: "object",
+        properties: {
+          query: {
+            type: "string",
+            description: "Búsqueda concreta, ej. 'precio vuelo Bogotá Ciudad de México junio 2026'",
+          },
+        },
+        required: ["query"],
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "fetchUrl",
+      description:
+        "Lee el contenido de una URL (texto plano, máx ~6000 chars). Útil para profundizar en un resultado de webSearch.",
+      parameters: {
+        type: "object",
+        properties: {
+          url: { type: "string", description: "https://…" },
+        },
+        required: ["url"],
+        additionalProperties: false,
+      },
     },
   },
   {
@@ -115,7 +237,7 @@ export const AGENT_TOOLS: ToolDef[] = [
     function: {
       name: "proposeChange",
       description:
-        "Propone un cambio al ledger LOCAL. NO lo aplica: el usuario debe confirmar con Aplicar. Úsalo cuando el usuario pida cambiar datos o cuando tu razonamiento sugiera un cambio concreto (actualizar ingreso/liquidez, sumar/editar/quitar deuda o suscripción). Montos en COP enteros (amountMinor: 2500000 = $2.500.000).",
+        "Propone un cambio al ledger LOCAL. NO lo aplica: el usuario debe confirmar con Aplicar. Úsalo cuando el usuario pida cambiar datos o cuando tu razonamiento sugiera un cambio concreto (ingreso/liquidez, deudas, suscripciones, metas). Montos: COP en pesos enteros (2500000 = $2.500.000); USD/MXN en centavos (150050 = US$1.500,50). Incluye currency cuando no sea COP. Antes de USD/MXN llama getExchangeRates y cita la tasa.",
       parameters: {
         type: "object",
         properties: {
@@ -146,6 +268,24 @@ export const AGENT_TOOLS: ToolDef[] = [
                 enum: ["weekly", "monthly", "yearly"],
               },
               currency: { type: "string", enum: ["COP", "USD", "MXN"] },
+              title: {
+                type: "string",
+                description: "Título de la meta (create_goal / referencia).",
+              },
+              targetAmountMinor: { type: "number" },
+              deadline: {
+                type: ["string", "null"],
+                description: "Fecha objetivo ISO YYYY-MM-DD, o null.",
+              },
+              planMonthlyMinor: {
+                type: ["number", "null"],
+                description: "Aporte mensual del plan (COP enteros).",
+              },
+              note: { type: "string" },
+              status: {
+                type: "string",
+                enum: ["active", "paused", "completed"],
+              },
             },
             required: ["op"],
           },
@@ -182,6 +322,58 @@ export async function executeTool(
   }
 
   switch (name) {
+    case "getCashflow": {
+      const cf = await loadCashflowSnapshot();
+      return {
+        ok: true,
+        data: {
+          base: "USD",
+          rates: {
+            USDCOP: cf.rates.USDCOP,
+            MXNCOP: cf.rates.MXNCOP,
+            USDMXN: cf.rates.USDMXN ?? null,
+            asOf: cf.rates.asOf,
+          },
+          totals: {
+            income: formatMoney(cf.totals.incomeUsdCents, "USD"),
+            expense: formatMoney(cf.totals.expenseUsdCents, "USD"),
+            net: formatMoney(cf.totals.netUsdCents, "USD"),
+            incomeUsdCents: cf.totals.incomeUsdCents,
+            expenseUsdCents: cf.totals.expenseUsdCents,
+            netUsdCents: cf.totals.netUsdCents,
+            monthCount: cf.totals.monthCount,
+            entryCount: cf.totals.entryCount,
+          },
+          currenciesPresent: cf.currenciesPresent,
+          months: cf.months.map((m) => ({
+            periodMonth: m.periodMonth,
+            income: formatMoney(m.incomeUsdCents, "USD"),
+            expense: formatMoney(m.expenseUsdCents, "USD"),
+            net: formatMoney(m.netUsdCents, "USD"),
+            incomeUsdCents: m.incomeUsdCents,
+            expenseUsdCents: m.expenseUsdCents,
+            netUsdCents: m.netUsdCents,
+            entryCount: m.entryCount,
+            incomeByCurrency: m.incomeByCurrency,
+            expenseByCurrency: m.expenseByCurrency,
+          })),
+          expenseCategories: cf.expenseCategories.map((c) => ({
+            category: c.category,
+            label: c.label,
+            amount: formatMoney(c.amountUsdCents, "USD"),
+            amountUsdCents: c.amountUsdCents,
+            sharePct: Math.round(c.share * 100),
+          })),
+          incomeCategories: cf.incomeCategories.map((c) => ({
+            category: c.category,
+            label: c.label,
+            amount: formatMoney(c.amountUsdCents, "USD"),
+            amountUsdCents: c.amountUsdCents,
+            sharePct: Math.round(c.share * 100),
+          })),
+        },
+      };
+    }
     case "getMoneyPicture": {
       const snap = await loadLedgerSnapshot();
       const picture = computeMoneyPicture(snap);
@@ -213,6 +405,39 @@ export async function executeTool(
             amount: formatMoney(o.amountMinorCop, "COP"),
             due: o.dueLabel,
           })),
+          heroGoal: picture.heroGoal
+            ? {
+                id: picture.heroGoal.id,
+                title: picture.heroGoal.title,
+                target: formatMoney(
+                  picture.heroGoal.targetAmountMinor,
+                  picture.heroGoal.currency,
+                ),
+                saved: formatMoney(
+                  picture.heroGoal.savedMinor,
+                  picture.heroGoal.currency,
+                ),
+                progressPct: Math.round(picture.heroGoal.progress * 100),
+                planMonthly:
+                  picture.heroGoal.planMonthlyMinor == null
+                    ? null
+                    : formatMoney(picture.heroGoal.planMonthlyMinor, "COP"),
+                deadline: picture.heroGoal.deadline,
+              }
+            : null,
+          activeGoals: picture.activeGoals.map((g) => ({
+            id: g.id,
+            title: g.title,
+            target: formatMoney(g.targetAmountMinor, g.currency),
+            saved: formatMoney(g.savedMinor, g.currency),
+            progressPct: Math.round(g.progress * 100),
+            planMonthly:
+              g.planMonthlyMinor == null
+                ? null
+                : formatMoney(g.planMonthlyMinor, "COP"),
+            deadline: g.deadline,
+          })),
+          activeGoalsCount: picture.activeGoals.length,
           hasIncome: picture.hasIncome,
           hasAnyData: picture.hasAnyData,
         },
@@ -265,6 +490,29 @@ export async function executeTool(
           currency: i.currency,
           frequency: i.frequency,
           certainty: i.certainty,
+        })),
+      };
+    }
+    case "listGoals": {
+      const goals = await listGoals();
+      return {
+        ok: true,
+        data: goals.map((g) => ({
+          id: g.id,
+          title: g.title,
+          target: formatMoney(g.targetAmountMinor, g.currency),
+          targetAmountMinor: g.targetAmountMinor,
+          saved: formatMoney(g.savedMinor, g.currency),
+          savedMinor: g.savedMinor,
+          remainingMinor: Math.max(g.targetAmountMinor - g.savedMinor, 0),
+          currency: g.currency,
+          planMonthly:
+            g.planMonthlyMinor == null
+              ? null
+              : formatMoney(g.planMonthlyMinor, "COP"),
+          planMonthlyMinor: g.planMonthlyMinor,
+          deadline: g.deadline,
+          status: g.status,
         })),
       };
     }
@@ -344,6 +592,83 @@ export async function executeTool(
           note: "El usuario debe tocar Aplicar. Aún NO se escribió en el ledger.",
         },
       };
+    }
+    case "calculate": {
+      const expression =
+        typeof args.expression === "string" ? args.expression.trim() : "";
+      if (!expression) return { ok: false, error: "expression es obligatoria" };
+      try {
+        return { ok: true, data: calculate(expression) };
+      } catch (err) {
+        return {
+          ok: false,
+          error:
+            err instanceof Error ? err.message : "Expresión inválida",
+        };
+      }
+    }
+    case "dateMath": {
+      try {
+        return {
+          ok: true,
+          data: dateMath(args as Parameters<typeof dateMath>[0]),
+        };
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : "Cuenta de fechas inválida",
+        };
+      }
+    }
+    case "getExchangeRates": {
+      try {
+        const { rates, live } = await getRatesWithCache();
+        return {
+          ok: true,
+          data: {
+            live,
+            rates: rates.map((r) => ({
+              pair: r.pair,
+              rate: r.rate,
+              asOf: r.asOf,
+              source: r.source,
+            })),
+            note: live
+              ? "Tasas en vivo, ya guardadas en el ledger local."
+              : "Sin internet: usé las últimas tasas guardadas.",
+          },
+        };
+      } catch (err) {
+        return {
+          ok: false,
+          error:
+            err instanceof Error ? err.message : "No pude consultar tasas",
+        };
+      }
+    }
+    case "webSearch": {
+      const query = typeof args.query === "string" ? args.query.trim() : "";
+      if (!query) return { ok: false, error: "query es obligatoria" };
+      try {
+        return { ok: true, data: await webSearch(query) };
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : "Búsqueda falló",
+        };
+      }
+    }
+    case "fetchUrl": {
+      const url = typeof args.url === "string" ? args.url.trim() : "";
+      if (!url) return { ok: false, error: "url es obligatoria" };
+      try {
+        return { ok: true, data: await fetchUrl(url) };
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : "No pude leer la URL",
+        };
+      }
     }
     default:
       return { ok: false, error: `Tool desconocida: ${name}` };
