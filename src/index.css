@@ -9,6 +9,7 @@
 /* Maspeso tokens — docs/brand/02-creative-concept.md ("graphite & signal") */
 :root {
   --radius: 0.625rem;
+  color-scheme: light;
 
   --background: #f3f1ec;
   --foreground: #1c1b19;
@@ -31,6 +32,33 @@
   --border: #d4cfc4;
   --input: #d4cfc4;
   --ring: #0f6e56;
+}
+
+/* Dark: misma familia graphite & signal, superficies elevadas sin neon. */
+.dark {
+  color-scheme: dark;
+
+  --background: #171614;
+  --foreground: #f0ede6;
+  --card: #22201c;
+  --card-foreground: #f0ede6;
+  --popover: #22201c;
+  --popover-foreground: #f0ede6;
+  --primary: #2a9b78;
+  --primary-foreground: #071a14;
+  --secondary: #2a2824;
+  --secondary-foreground: #f0ede6;
+  --muted: #2a2824;
+  --muted-foreground: #a39e95;
+  --accent: #2a2824;
+  --accent-foreground: #f0ede6;
+  --destructive: #e24b3f;
+  --destructive-foreground: #f0ede6;
+  --warning: #d9a03a;
+  --warning-foreground: #171614;
+  --border: #3d3933;
+  --input: #3d3933;
+  --ring: #2a9b78;
 }
 
 @theme inline {

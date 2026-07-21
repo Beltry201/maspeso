@@ -1,30 +1,89 @@
 import { useCallback, useEffect, useState } from "react";
 import { AgentPanel } from "@/components/agent-panel";
+import { AppRail, type AppView } from "@/components/app-rail";
+import { AppShell } from "@/components/app-shell";
 import { ConnectionsPanel } from "@/components/connections-panel";
-import { MoneyPictureView } from "@/components/money-picture-view";
-import { Button } from "@/components/ui/button";
+import { FotoView } from "@/components/foto-view";
+import { ImportModal } from "@/components/import-modal";
+import { ManualEntryModal } from "@/components/manual-entry-modal";
+import { MetasView } from "@/components/metas-view";
+import { MovimientoView } from "@/components/movimiento-view";
+import { ObligacionesView } from "@/components/obligaciones-view";
+import { ShortcutsHint } from "@/components/shortcuts-hint";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useAppShortcuts } from "@/hooks/use-app-shortcuts";
 import { checkDbHealth, NotInTauriError } from "@/lib/db";
-import { loadLedgerSnapshot } from "@/lib/ledger";
+import {
+  loadCashflowSnapshot,
+  type CashflowSnapshot,
+} from "@/lib/cashflow";
+import {
+  addContribution,
+  clearObligationSatisfied,
+  loadLedgerSnapshot,
+  markObligationSatisfied,
+} from "@/lib/ledger";
+import { formatMoney } from "@/lib/money";
 import { computeMoneyPicture } from "@/lib/money-picture";
-import type { MoneyPicture } from "@/lib/types";
+import type { Debt, HeroGoal, MoneyPicture, Subscription } from "@/lib/types";
 
 type LoadState =
   | { status: "loading" }
-  | { status: "ready"; picture: MoneyPicture }
+  | {
+      status: "ready";
+      picture: MoneyPicture;
+      cashflow: CashflowSnapshot;
+      debts: Debt[];
+      subscriptions: Subscription[];
+    }
   | { status: "error"; message: string; kind?: "browser" | "db" };
+
+const VIEW_TITLES: Record<AppView, string> = {
+  foto: "Maspeso",
+  movimiento: "Movimiento",
+  metas: "Metas",
+  obligaciones: "Obligaciones",
+};
+
+/** ≥1024px: agente dockeado (reflow); debajo: Sheet. */
+function useIsDesktop() {
+  const [isDesktop, setIsDesktop] = useState(
+    () => window.matchMedia("(min-width: 1024px)").matches,
+  );
+  useEffect(() => {
+    const mq = window.matchMedia("(min-width: 1024px)");
+    const onChange = (e: MediaQueryListEvent) => setIsDesktop(e.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
+  return isDesktop;
+}
 
 export default function App() {
   const [state, setState] = useState<LoadState>({ status: "loading" });
+  const [view, setView] = useState<AppView>("foto");
   const [agentOpen, setAgentOpen] = useState(false);
+  const [agentSeed, setAgentSeed] = useState<string | null>(null);
+  const [importOpen, setImportOpen] = useState(false);
+  const [manualEntryOpen, setManualEntryOpen] = useState(false);
   const [connectionsOpen, setConnectionsOpen] = useState(false);
   const [connectionsEpoch, setConnectionsEpoch] = useState(0);
+  const isDesktop = useIsDesktop();
 
   const refresh = useCallback(async () => {
     await checkDbHealth();
-    const snap = await loadLedgerSnapshot();
+    const [snap, cashflow] = await Promise.all([
+      loadLedgerSnapshot(),
+      loadCashflowSnapshot(),
+    ]);
     const picture = computeMoneyPicture(snap);
-    setState({ status: "ready", picture });
+    setState({
+      status: "ready",
+      picture,
+      cashflow,
+      debts: snap.debts,
+      subscriptions: snap.subscriptions,
+    });
   }, []);
 
   useEffect(() => {
@@ -47,56 +106,152 @@ export default function App() {
   }, [refresh]);
 
   const picture = state.status === "ready" ? state.picture : null;
+  const cashflow = state.status === "ready" ? state.cashflow : null;
+  const debts = state.status === "ready" ? state.debts : [];
+  const subscriptions =
+    state.status === "ready" ? state.subscriptions : [];
+
+  function openAgentWith(seed: string) {
+    setAgentSeed(seed);
+    setAgentOpen(true);
+  }
+
+  const toggleAgent = useCallback(() => {
+    setAgentOpen((v) => !v);
+  }, []);
+
+  const openImport = useCallback(() => setImportOpen(true), []);
+  const openManualEntry = useCallback(() => setManualEntryOpen(true), []);
+  const openConnections = useCallback(() => setConnectionsOpen(true), []);
+
+  useAppShortcuts({
+    onToggleAgent: toggleAgent,
+    onNavigate: setView,
+    onImport: openImport,
+    onManualEntry: openManualEntry,
+    onConnections: openConnections,
+    blocked: importOpen || manualEntryOpen || connectionsOpen,
+  });
 
   return (
-    <div className="relative min-h-screen overflow-hidden">
-      <div
-        aria-hidden
-        className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_20%_0%,rgba(15,110,86,0.08),transparent_50%),radial-gradient(ellipse_at_90%_10%,rgba(196,127,23,0.06),transparent_40%)]"
-      />
+    <AppShell
+      rail={
+        <AppRail
+          active={view}
+          onNavigate={setView}
+          agentOpen={agentOpen}
+          onToggleAgent={toggleAgent}
+          onImport={openImport}
+          onOpenConnections={openConnections}
+        />
+      }
+      agent={
+        <AgentPanel
+          variant={isDesktop ? "dock" : "sheet"}
+          activeView={view}
+          hasHeroGoal={!!picture?.heroGoal}
+          open={agentOpen}
+          onOpenChange={setAgentOpen}
+          onLedgerChanged={() => {
+            void refresh().catch(() => undefined);
+          }}
+          hasData={picture?.hasAnyData ?? false}
+          onOpenConnections={() => setConnectionsOpen(true)}
+          connectionsEpoch={connectionsEpoch}
+          seed={agentSeed}
+          onSeedConsumed={() => setAgentSeed(null)}
+        />
+      }
+    >
+      <header className="mb-12">
+        <p className="font-display text-2xl font-semibold tracking-tight text-foreground">
+          {VIEW_TITLES[view]}
+        </p>
+      </header>
 
-      <main className="relative mx-auto flex min-h-screen max-w-2xl flex-col px-8 py-10">
-        <header className="mb-16 flex items-start justify-between gap-4">
-          <div>
-            <p className="font-display text-2xl font-semibold tracking-tight text-foreground">
-              Maspeso
-            </p>
-            <p className="mt-1 text-sm text-muted-foreground">
-              Tu plata, en claro.
-            </p>
-          </div>
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            className="text-xs text-muted-foreground"
-            onClick={() => setConnectionsOpen(true)}
-          >
-            Conexiones
-          </Button>
-        </header>
+      {state.status === "loading" && <MoneyPictureSkeleton />}
+      {state.status === "error" && (
+        <DbError message={state.message} kind={state.kind} />
+      )}
+      {state.status === "ready" && picture && (
+        <>
+          {view === "foto" && (
+            <FotoView
+              picture={picture}
+              onTalk={() => setAgentOpen(true)}
+              onRegisterLiquidity={() => openAgentWith("edit_cash")}
+              onGoToGoals={() => setView("metas")}
+              onGoToObligaciones={() => setView("obligaciones")}
+            />
+          )}
+          {view === "movimiento" && (
+            <MovimientoView
+              cashflow={cashflow}
+              onImport={() => setImportOpen(true)}
+              onOpenAccounts={() => setImportOpen(true)}
+              onManualEntry={() => setManualEntryOpen(true)}
+              onSortOther={() =>
+                openAgentWith(
+                  "Mira mis egresos con getCashflow: la categoría “Otro” concentra buena parte del gasto de mis extractos. Ayúdame a entender qué puede estar ahí y cómo ordenarlo en categorías más útiles.",
+                )
+              }
+            />
+          )}
+          {view === "metas" && (
+            <MetasView
+              goals={picture.activeGoals}
+              onContribute={async (goalId, amountMinor) => {
+                await addContribution({ goalId, amountMinor });
+                await refresh();
+              }}
+              onAdjustPlan={(goal: HeroGoal) =>
+                openAgentWith(
+                  `Revisa el plan de mi meta "${goal.title}" (id ${goal.id}; llevo ${formatMoney(goal.savedMinor, goal.currency)} de ${formatMoney(goal.targetAmountMinor, goal.currency)}). ¿Sigue cabiendo en lo libre junto con mis otras metas? Si hay que ajustar el aporte mensual, el target o la fecha, propónmelo con set_goal_plan (no reemplaces otras metas).`,
+                )
+              }
+              onNewGoal={() => openAgentWith("new_goal")}
+            />
+          )}
+          {view === "obligaciones" && (
+            <ObligacionesView
+              debts={debts}
+              subscriptions={subscriptions}
+              onMarkSatisfied={async (kind, id) => {
+                await markObligationSatisfied(kind, id);
+                await refresh();
+              }}
+              onClearSatisfied={async (kind, id) => {
+                await clearObligationSatisfied(kind, id);
+                await refresh();
+              }}
+              onChanged={() => {
+                void refresh().catch(() => undefined);
+              }}
+              onTalk={() =>
+                openAgentWith(
+                  "Quiero registrar o revisar mis deudas y suscripciones. Pregúntame lo mínimo.",
+                )
+              }
+            />
+          )}
+        </>
+      )}
 
-        {state.status === "loading" && <MoneyPictureSkeleton />}
-        {state.status === "error" && (
-          <DbError message={state.message} kind={state.kind} />
-        )}
-        {state.status === "ready" && picture && (
-          <MoneyPictureView
-            picture={picture}
-            onTalk={() => setAgentOpen(true)}
-          />
-        )}
-      </main>
-
-      <AgentPanel
-        open={agentOpen}
-        onOpenChange={setAgentOpen}
-        onLedgerChanged={() => {
+      <ImportModal
+        open={importOpen}
+        onOpenChange={setImportOpen}
+        onConfirmed={() => {
           void refresh().catch(() => undefined);
         }}
-        hasData={picture?.hasAnyData ?? false}
         onOpenConnections={() => setConnectionsOpen(true)}
-        connectionsEpoch={connectionsEpoch}
+      />
+
+      <ManualEntryModal
+        open={manualEntryOpen}
+        onOpenChange={setManualEntryOpen}
+        onSaved={() => {
+          void refresh().catch(() => undefined);
+        }}
       />
 
       <ConnectionsPanel
@@ -104,7 +259,13 @@ export default function App() {
         onOpenChange={setConnectionsOpen}
         onSaved={() => setConnectionsEpoch((n) => n + 1)}
       />
-    </div>
+
+      {view === "foto" && state.status === "ready" && (
+        <div className="pointer-events-none fixed bottom-4 left-[4.25rem] z-10 max-w-[10.5rem]">
+          <ShortcutsHint />
+        </div>
+      )}
+    </AppShell>
   );
 }
 

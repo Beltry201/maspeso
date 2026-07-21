@@ -1,4 +1,12 @@
-import { useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import { ArrowDown, X } from "lucide-react";
+import type { AppView } from "@/components/app-rail";
 import { ChatMarkdown } from "@/components/chat-markdown";
 import { ModelPicker } from "@/components/model-picker";
 import { Button } from "@/components/ui/button";
@@ -36,30 +44,136 @@ import {
   menuState,
   saveFlowState,
   type ChatMessage,
+  type Chip,
   type OnboardingState,
 } from "@/lib/onboarding";
+import { cn } from "@/lib/utils";
 import type { Recommendation } from "@/lib/types";
+
+const DOCK_WIDTH_KEY = "maspeso.agentDockWidth";
+const DOCK_WIDTH_DEFAULT = 420;
+const DOCK_WIDTH_MIN = 320;
+const DOCK_WIDTH_MAX = 720;
+
+/** Fillers de menú que se appendeaban al abrir; no aportan y ensucian el hilo. */
+const MENU_FILLER_BODIES = new Set([
+  "Aquí estoy. ¿Ajustamos algo o revisamos tu foto?",
+  "Ya tienes foto. Pregúntame o ajusta lo que falte.",
+  "Pregúntame algo (¿me alcanza este mes?) o ajusta tu foto con las opciones.",
+]);
+
+function withoutMenuFillers(messages: ChatMessage[]): ChatMessage[] {
+  return messages.filter(
+    (m) => !(m.role === "assistant" && MENU_FILLER_BODIES.has(m.body)),
+  );
+}
+
+function loadDockWidth(): number {
+  try {
+    const raw = localStorage.getItem(DOCK_WIDTH_KEY);
+    if (!raw) return DOCK_WIDTH_DEFAULT;
+    const n = Number(raw);
+    if (!Number.isFinite(n)) return DOCK_WIDTH_DEFAULT;
+    return Math.min(DOCK_WIDTH_MAX, Math.max(DOCK_WIDTH_MIN, Math.round(n)));
+  } catch {
+    return DOCK_WIDTH_DEFAULT;
+  }
+}
 
 type Props = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** dock: panel lateral que reflowea el layout (desktop); sheet: overlay (ventana estrecha). */
+  variant: "dock" | "sheet";
+  /** Vista activa del canvas — decide los chips contextuales del menú. */
+  activeView: AppView;
+  hasHeroGoal: boolean;
   onLedgerChanged: () => void;
   hasData: boolean;
   onOpenConnections: () => void;
   /** Sube cuando se guardan keys en Conexiones → refresca el picker. */
   connectionsEpoch: number;
+  /** Seed desde la UI: valor de MENU_CHIP_VALUES (flujo scripted) o prompt para el LLM. Se consume una vez. */
+  seed: string | null;
+  onSeedConsumed: () => void;
 };
 
-const DIAGNOSE_PROMPT =
-  "Revisa mi foto del dinero: ¿cómo estoy? Dame orden de ataque de deudas si hay, y si ves fugas en suscripciones o fijos. Sé concreto.";
+/** Chips del menú que van al LLM con un prompt sembrado. */
+const SEEDED_PROMPTS: Record<string, { prompt: string; display: string }> = {
+  diagnose: {
+    prompt:
+      "Revisa mi foto del dinero: ¿cómo estoy? Dame orden de ataque de deudas si hay, y si ves fugas en suscripciones o fijos. Sé concreto.",
+    display: "Diagnóstico",
+  },
+  new_goal: {
+    prompt:
+      "Quiero crear una meta de ahorro NUEVA (además de las que ya tenga). Usa listGoals primero. Pregúntame lo mínimo que falte (qué quiero, cuánto, para cuándo) y propón create_goal — nunca update_goal sobre otra meta. El plan debe caber en lo libre junto con los planes de mis otras metas activas.",
+    display: "Nueva meta",
+  },
+  explain_cashflow: {
+    prompt:
+      "Mira mi entra y sale de los extractos (usa getCashflow): ¿qué está pasando con mi flujo? Explícame en simple qué meses fueron apretados y por qué, y si ves algo que deba ajustar.",
+    display: "Explícame mi entra y sale",
+  },
+  review_goal_plan: {
+    prompt:
+      "Revisa el plan de mi meta activa: ¿sigue cabiendo en lo libre este mes? Si hay que ajustar el aporte mensual, el target o la fecha, propónmelo.",
+    display: "Ajustar plan de mi meta",
+  },
+};
+
+/** Chips contextuales por vista; se completan con el menú base hasta 4. */
+const CONTEXT_CHIPS: Record<AppView, Chip[]> = {
+  foto: [
+    { id: "diagnose", label: "Diagnóstico", value: "diagnose" },
+    { id: "cash", label: "Actualizar liquidez", value: "edit_cash" },
+  ],
+  movimiento: [
+    { id: "diagnose", label: "Diagnóstico", value: "diagnose" },
+    {
+      id: "cashflow",
+      label: "Explícame mi entra y sale",
+      value: "explain_cashflow",
+    },
+  ],
+  metas: [{ id: "goal", label: "Nueva meta", value: "new_goal" }],
+  obligaciones: [
+    { id: "diagnose", label: "Diagnóstico", value: "diagnose" },
+    { id: "debt", label: "Deudas", value: "manage_debt" },
+  ],
+};
+
+function menuChipsFor(
+  view: AppView,
+  hasHeroGoal: boolean,
+  base: Chip[],
+): Chip[] {
+  const chips = [...CONTEXT_CHIPS[view]];
+  if (view === "metas" && hasHeroGoal) {
+    chips.push({ id: "plan", label: "Ajustar plan", value: "review_goal_plan" });
+  }
+  const seen = new Set(chips.map((c) => c.value));
+  for (const c of base) {
+    if (chips.length >= 4) break;
+    if (seen.has(c.value)) continue;
+    chips.push(c);
+    seen.add(c.value);
+  }
+  return chips.slice(0, 4);
+}
 
 export function AgentPanel({
   open,
   onOpenChange,
+  variant,
+  activeView,
+  hasHeroGoal,
   onLedgerChanged,
   hasData,
   onOpenConnections,
   connectionsEpoch,
+  seed,
+  onSeedConsumed,
 }: Props) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [state, setState] = useState<OnboardingState | null>(null);
@@ -74,20 +188,103 @@ export function AgentPanel({
     null,
   );
   const [streamingId, setStreamingId] = useState<string | null>(null);
+  const [dockWidth, setDockWidth] = useState(loadDockWidth);
+  const [resizing, setResizing] = useState(false);
+  const [awayFromBottom, setAwayFromBottom] = useState(false);
+  /** false hasta anclar scroll al final → evita flash top→bottom al abrir. */
+  const [threadReady, setThreadReady] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
+  const scrollRootRef = useRef<HTMLDivElement>(null);
+  const nearBottomRef = useRef(true);
   const streamingIdRef = useRef<string | null>(null);
   const hasDataRef = useRef(hasData);
   hasDataRef.current = hasData;
+
+  function getScrollViewport(): HTMLElement | null {
+    return (
+      scrollRootRef.current?.querySelector(
+        '[data-slot="scroll-area-viewport"]',
+      ) ?? null
+    );
+  }
+
+  const pinToBottom = useCallback(() => {
+    const el = getScrollViewport();
+    if (el) el.scrollTop = el.scrollHeight;
+    nearBottomRef.current = true;
+    setAwayFromBottom(false);
+  }, []);
+
+  const updateAwayFromBottom = useCallback(() => {
+    const el = getScrollViewport();
+    if (!el) return;
+    const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const near = gap < 80;
+    nearBottomRef.current = near;
+    setAwayFromBottom(!near);
+  }, []);
+
+  function goToBottom() {
+    const el = getScrollViewport();
+    if (el) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+    nearBottomRef.current = true;
+    setAwayFromBottom(false);
+  }
+
+  const onResizePointerDown = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      e.preventDefault();
+      const startX = e.clientX;
+      const startW = dockWidth;
+      setResizing(true);
+      const target = e.currentTarget;
+      target.setPointerCapture(e.pointerId);
+
+      const onMove = (ev: PointerEvent) => {
+        // Arrastre a la izquierda = más ancho (borde izquierdo del panel).
+        const next = Math.min(
+          DOCK_WIDTH_MAX,
+          Math.max(DOCK_WIDTH_MIN, startW + (startX - ev.clientX)),
+        );
+        setDockWidth(next);
+      };
+      const onUp = (ev: PointerEvent) => {
+        target.releasePointerCapture(ev.pointerId);
+        target.removeEventListener("pointermove", onMove);
+        target.removeEventListener("pointerup", onUp);
+        target.removeEventListener("pointercancel", onUp);
+        setResizing(false);
+        setDockWidth((w) => {
+          try {
+            localStorage.setItem(DOCK_WIDTH_KEY, String(w));
+          } catch {
+            /* ignore */
+          }
+          return w;
+        });
+      };
+      target.addEventListener("pointermove", onMove);
+      target.addEventListener("pointerup", onUp);
+      target.addEventListener("pointercancel", onUp);
+    },
+    [dockWidth],
+  );
 
   useEffect(() => {
     setModel(loadSelectedModel());
   }, [open, connectionsEpoch]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setThreadReady(false);
+      return;
+    }
     let cancelled = false;
     setText("");
     setBooting(true);
+    setThreadReady(false);
+    nearBottomRef.current = true;
+    setAwayFromBottom(false);
 
     void (async () => {
       try {
@@ -110,32 +307,25 @@ export function AgentPanel({
           savedFlow.step !== "menu" &&
           savedFlow.step !== "done";
 
-        if (inProgress && savedFlow && stored.length > 0) {
-          setMessages(stored);
+        const visible = withoutMenuFillers(stored);
+
+        if (inProgress && savedFlow && visible.length > 0) {
+          setMessages(visible);
           setState(savedFlow);
           return;
         }
 
         if (hasDataRef.current) {
-          const menu = menuState(
-            stored.length > 0
-              ? "Aquí estoy. ¿Ajustamos algo o revisamos tu foto?"
-              : "Ya tienes foto. Pregúntame o ajusta lo que falte.",
-          );
-          if (stored.length > 0) {
-            setMessages([...stored, ...menu.messages]);
-            await appendMessages(convId, menu.messages);
-          } else {
-            setMessages(menu.messages);
-            await appendMessages(convId, menu.messages);
-          }
+          // Menú silencioso: chips + placeholder. No fillers al abrir.
+          const menu = menuState();
+          setMessages(visible);
           setState(menu.state);
           saveFlowState(menu.state);
           return;
         }
 
-        if (stored.length > 0 && savedFlow) {
-          setMessages(stored);
+        if (visible.length > 0 && savedFlow) {
+          setMessages(visible);
           setState(savedFlow);
           return;
         }
@@ -169,8 +359,39 @@ export function AgentPanel({
   }, [open]);
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages, busy, state]);
+    if (!open || !threadReady) return;
+    const el = getScrollViewport();
+    if (!el) return;
+    el.addEventListener("scroll", updateAwayFromBottom, { passive: true });
+    return () => el.removeEventListener("scroll", updateAwayFromBottom);
+  }, [open, threadReady, updateAwayFromBottom]);
+
+  // Anclar al final ANTES del paint — el hilo se revela ya abajo.
+  useLayoutEffect(() => {
+    if (!open || booting) return;
+    pinToBottom();
+    setThreadReady(true);
+  }, [open, booting, messages.length, pinToBottom]);
+
+  // Mensajes nuevos / streaming: mantener abajo si el usuario no subió a leer.
+  useLayoutEffect(() => {
+    if (!open || booting || !threadReady) return;
+    if (!nearBottomRef.current) return;
+    pinToBottom();
+  }, [messages, busy, state, open, booting, threadReady, pinToBottom]);
+
+  // Seed desde la UI: corre una vez, tras el boot. Los valores de menú
+  // (ej. edit_cash) van al flujo scripted; el resto al LLM.
+  useEffect(() => {
+    if (!open || booting || busy || !seed || !state) return;
+    onSeedConsumed();
+    if (MENU_CHIP_VALUES.has(seed)) {
+      void submit(seed);
+    } else {
+      void runLlm(seed);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, booting, seed, state]);
 
   async function resolvePendingChange(
     messageId: string,
@@ -325,9 +546,9 @@ export function AgentPanel({
   }
 
   async function runLlm(userText: string) {
-    const isDiagnose = userText === "diagnose";
-    const prompt = isDiagnose ? DIAGNOSE_PROMPT : userText;
-    const displayUser = isDiagnose ? "Diagnóstico" : userText;
+    const seeded = SEEDED_PROMPTS[userText];
+    const prompt = seeded?.prompt ?? userText;
+    const displayUser = seeded?.display ?? userText;
 
     setBusy(true);
     setText("");
@@ -458,8 +679,13 @@ export function AgentPanel({
     }
   }
 
+  const displayChips =
+    state?.step === "menu"
+      ? menuChipsFor(activeView, hasHeroGoal, state.chips)
+      : (state?.chips ?? []);
+
   const showChips =
-    !!state && state.chips.length > 0 && state.inputMode !== "none";
+    !!state && displayChips.length > 0 && state.inputMode !== "none";
 
   const canCancelAdjust =
     hasData &&
@@ -479,45 +705,55 @@ export function AgentPanel({
     }
   }
 
-  return (
-    <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent
-        side="right"
-        className="flex h-full w-full flex-col gap-0 border-l border-border bg-background p-0 sm:max-w-md"
+  const headerActions = (
+    <div className="flex shrink-0 flex-col items-end gap-1.5">
+      <div className="flex items-center gap-1">
+        <ModelPicker
+          key={connectionsEpoch}
+          locked={busy || booting}
+          value={model}
+          onChange={setModel}
+        />
+        {variant === "dock" && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="size-7 p-0 text-muted-foreground"
+            aria-label="Cerrar agente"
+            onClick={() => onOpenChange(false)}
+          >
+            <X className="size-4" aria-hidden />
+          </Button>
+        )}
+      </div>
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        className="h-7 px-2 text-xs"
+        onClick={onOpenConnections}
       >
-        <SheetHeader className="shrink-0 border-b border-border px-5 py-4 text-left">
-          <div className="flex items-start justify-between gap-2">
-            <div className="min-w-0">
-              <SheetTitle className="font-display text-lg">Agente</SheetTitle>
-              <SheetDescription>
-                Diagnóstico y captura mínima — una pregunta a la vez.
-              </SheetDescription>
-            </div>
-            <div className="flex shrink-0 flex-col items-end gap-1.5">
-              <ModelPicker
-                key={connectionsEpoch}
-                locked={busy || booting}
-                value={model}
-                onChange={setModel}
-              />
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className="h-7 px-2 text-xs"
-                onClick={onOpenConnections}
-              >
-                {hasUsableLlm() ? "Conexiones" : "Conectar API"}
-              </Button>
-            </div>
-          </div>
-        </SheetHeader>
+        {hasUsableLlm() ? "Conexiones" : "Conectar API"}
+      </Button>
+    </div>
+  );
 
-        <ScrollArea className="min-h-0 flex-1 px-5">
-          <div className="flex flex-col gap-3 py-4">
-            {booting && (
-              <p className="text-xs text-muted-foreground">Cargando…</p>
+  const body = (
+        <div ref={scrollRootRef} className="relative min-h-0 flex-1">
+        {booting && (
+          <p className="absolute inset-x-5 top-4 z-10 text-xs text-muted-foreground">
+            Cargando…
+          </p>
+        )}
+        <ScrollArea className="h-full px-5">
+          <div
+            className={cn(
+              "flex flex-col gap-3 py-4",
+              // Invisible hasta anclar scroll → sin flash top→bottom.
+              (!threadReady || booting) && "invisible",
             )}
+          >
             {messages.map((m) => {
               const isStreaming =
                 busy && m.role === "assistant" && m.id === streamingId;
@@ -697,11 +933,26 @@ export function AgentPanel({
             <div ref={bottomRef} />
           </div>
         </ScrollArea>
+        {threadReady && awayFromBottom && (
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            className="absolute bottom-3 left-1/2 z-10 -translate-x-1/2 gap-1.5 border border-border bg-background/95 shadow-[0_4px_16px_rgba(28,27,25,0.12)] backdrop-blur-sm"
+            onClick={goToBottom}
+          >
+            <ArrowDown className="size-3.5" aria-hidden />
+            Ir al final
+          </Button>
+        )}
+        </div>
+  );
 
+  const footer = (
         <div className="shrink-0 border-t border-border bg-background px-5 py-4">
           {showChips && (
             <div className="mb-3 flex flex-wrap gap-2">
-              {state.chips.map((chip) => (
+              {displayChips.map((chip) => (
                 <Button
                   key={chip.id}
                   type="button"
@@ -788,6 +1039,99 @@ export function AgentPanel({
               </Button>
             )}
         </div>
+  );
+
+  if (variant === "dock") {
+    if (!open) return null;
+    return (
+      <aside
+        aria-label="Agente"
+        className={cn(
+          "relative z-10 flex h-full shrink-0 flex-col border-l border-border bg-background",
+          resizing && "select-none",
+        )}
+        style={{ width: dockWidth }}
+      >
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Redimensionar panel del agente"
+          aria-valuemin={DOCK_WIDTH_MIN}
+          aria-valuemax={DOCK_WIDTH_MAX}
+          aria-valuenow={dockWidth}
+          tabIndex={0}
+          onPointerDown={onResizePointerDown}
+          onKeyDown={(e) => {
+            const step = e.shiftKey ? 40 : 16;
+            if (e.key === "ArrowLeft") {
+              e.preventDefault();
+              setDockWidth((w) => {
+                const next = Math.min(DOCK_WIDTH_MAX, w + step);
+                try {
+                  localStorage.setItem(DOCK_WIDTH_KEY, String(next));
+                } catch {
+                  /* ignore */
+                }
+                return next;
+              });
+            } else if (e.key === "ArrowRight") {
+              e.preventDefault();
+              setDockWidth((w) => {
+                const next = Math.max(DOCK_WIDTH_MIN, w - step);
+                try {
+                  localStorage.setItem(DOCK_WIDTH_KEY, String(next));
+                } catch {
+                  /* ignore */
+                }
+                return next;
+              });
+            }
+          }}
+          className={cn(
+            "absolute inset-y-0 -left-1 z-20 w-2 cursor-col-resize touch-none",
+            "after:absolute after:inset-y-0 after:left-1/2 after:w-px after:-translate-x-1/2 after:bg-transparent after:transition-colors",
+            "hover:after:bg-primary/40 focus-visible:outline-none focus-visible:after:bg-primary",
+            resizing && "after:bg-primary",
+          )}
+        />
+        <div className="shrink-0 border-b border-border px-5 py-4">
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <p className="font-display text-lg font-semibold text-foreground">
+                Agente
+              </p>
+              <p className="text-sm text-muted-foreground">
+                Diagnóstico y captura mínima — una pregunta a la vez.
+              </p>
+            </div>
+            {headerActions}
+          </div>
+        </div>
+        {body}
+        {footer}
+      </aside>
+    );
+  }
+
+  return (
+    <Sheet open={open} onOpenChange={onOpenChange}>
+      <SheetContent
+        side="right"
+        className="flex h-full w-full flex-col gap-0 border-l border-border bg-background p-0 sm:max-w-md"
+      >
+        <SheetHeader className="shrink-0 border-b border-border px-5 py-4 text-left">
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <SheetTitle className="font-display text-lg">Agente</SheetTitle>
+              <SheetDescription>
+                Diagnóstico y captura mínima — una pregunta a la vez.
+              </SheetDescription>
+            </div>
+            {headerActions}
+          </div>
+        </SheetHeader>
+        {body}
+        {footer}
       </SheetContent>
     </Sheet>
   );

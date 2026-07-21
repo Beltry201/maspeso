@@ -79,21 +79,30 @@ export function ConnectionsPanel({ open, onOpenChange, onSaved }: Props) {
 
             <TabsContent value="integrations" className="mt-0 px-5 py-4">
               <div className="flex flex-col gap-6">
-                {integrationDefs.map((def) => (
-                  <div key={def.id} className="flex flex-col gap-1">
-                    <p className="text-sm font-medium text-foreground">
-                      {def.label}
-                    </p>
-                    <p className="text-xs leading-relaxed text-muted-foreground">
-                      {def.description}
-                    </p>
-                    {def.comingSoon && (
+                {integrationDefs.map((def) =>
+                  def.comingSoon ? (
+                    <div key={def.id} className="flex flex-col gap-1">
+                      <p className="text-sm font-medium text-foreground">
+                        {def.label}
+                      </p>
+                      <p className="text-xs leading-relaxed text-muted-foreground">
+                        {def.description}
+                      </p>
                       <p className="mt-2 text-xs text-muted-foreground">
                         Pronto — aún no se conecta.
                       </p>
-                    )}
-                  </div>
-                ))}
+                    </div>
+                  ) : (
+                    <ConnectionForm
+                      key={def.id}
+                      id={def.id}
+                      label={def.label}
+                      description={def.description}
+                      keyHint={def.keyHint}
+                      onSaved={onSaved}
+                    />
+                  ),
+                )}
               </div>
             </TabsContent>
           </ScrollArea>
