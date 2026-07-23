@@ -21,7 +21,15 @@ export {
   createBankAccount,
   getInstrument,
   listBankAccounts,
+  setInstrumentBalance,
+  updateInstrumentDeclaration,
 } from "./accounts";
+export { syncAllCreditDebts, syncCreditInstrumentDebt } from "./credit-debt-sync";
+export {
+  identifyCreditCard,
+  type CardResearchResult,
+  type CardResearchStatus,
+} from "./identify-card";
 export {
   makeJobs,
   mergeDetectedSubscriptions,

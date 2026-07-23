@@ -36,6 +36,12 @@ type InstrumentRow = {
   label: string;
   last4: string | null;
   archived_at: string | null;
+  balance_minor: number | null;
+  balance_updated_at: string | null;
+  payment_due_day: number | null;
+  statement_close_day: number | null;
+  product_label: string | null;
+  product_context: string | null;
 };
 
 function mapAccount(row: AccountRow): BankAccount {
@@ -56,6 +62,12 @@ function mapInstrument(row: InstrumentRow): Instrument {
     label: row.label,
     last4: row.last4,
     archivedAt: row.archived_at,
+    balanceMinor: row.balance_minor,
+    balanceUpdatedAt: row.balance_updated_at,
+    paymentDueDay: row.payment_due_day ?? null,
+    statementCloseDay: row.statement_close_day ?? null,
+    productLabel: row.product_label ?? null,
+    productContext: row.product_context ?? null,
   };
 }
 
@@ -124,6 +136,12 @@ export async function createBankAccount(input: {
       label: instLabel,
       last4: null,
       archivedAt: null,
+      balanceMinor: null,
+      balanceUpdatedAt: null,
+      paymentDueDay: null,
+      statementCloseDay: null,
+      productLabel: null,
+      productContext: null,
     });
   }
 
@@ -135,6 +153,74 @@ export async function createBankAccount(input: {
     archivedAt: null,
     instruments,
   };
+}
+
+/** Declara (o borra con null) el saldo / deuda a la fecha de un instrumento. */
+export async function setInstrumentBalance(
+  id: string,
+  balanceMinor: number | null,
+): Promise<void> {
+  await updateInstrumentDeclaration(id, { balanceMinor });
+}
+
+export type InstrumentDeclarationPatch = {
+  balanceMinor?: number | null;
+  paymentDueDay?: number | null;
+  statementCloseDay?: number | null;
+  productLabel?: string | null;
+  productContext?: string | null;
+};
+
+/** Actualiza saldo/deuda y metadatos de crédito (fechas, ficha del producto). */
+export async function updateInstrumentDeclaration(
+  id: string,
+  patch: InstrumentDeclarationPatch,
+): Promise<void> {
+  const db = await getDb();
+  const current = await getInstrument(id);
+  if (!current) return;
+
+  const balanceMinor =
+    patch.balanceMinor !== undefined ? patch.balanceMinor : current.balanceMinor;
+  const paymentDueDay =
+    patch.paymentDueDay !== undefined
+      ? patch.paymentDueDay
+      : current.paymentDueDay;
+  const statementCloseDay =
+    patch.statementCloseDay !== undefined
+      ? patch.statementCloseDay
+      : current.statementCloseDay;
+  const productLabel =
+    patch.productLabel !== undefined ? patch.productLabel : current.productLabel;
+  const productContext =
+    patch.productContext !== undefined
+      ? patch.productContext
+      : current.productContext;
+
+  await db.execute(
+    `UPDATE instrument
+     SET balance_minor = $1,
+         balance_updated_at = CASE
+           WHEN $1 IS NULL THEN NULL
+           WHEN $2 = 1 THEN datetime('now')
+           ELSE balance_updated_at
+         END,
+         payment_due_day = $3,
+         statement_close_day = $4,
+         product_label = $5,
+         product_context = $6,
+         updated_at = datetime('now')
+     WHERE id = $7 AND archived_at IS NULL`,
+    [
+      balanceMinor,
+      patch.balanceMinor !== undefined ? 1 : 0,
+      paymentDueDay,
+      statementCloseDay,
+      productLabel,
+      productContext,
+      id,
+    ],
+  );
 }
 
 export async function archiveInstrument(id: string): Promise<void> {
