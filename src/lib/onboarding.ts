@@ -24,6 +24,12 @@ export type ChatMessageMeta = {
   recommendationIds?: string[];
   /** Cambios propuestos por el LLM; requieren Aplicar. */
   pendingChanges?: PendingChange[];
+  /** Documentos adjuntos al mensaje (sin base64; solo texto extraído). */
+  attachments?: Array<{
+    fileName: string;
+    kind: "csv" | "xlsx" | "pdf" | "image" | "other";
+    text?: string;
+  }>;
 };
 
 export type ChatMessage = {
@@ -241,6 +247,7 @@ export async function advanceOnboarding(
       }
       await createIncome({
         label: "Ingreso principal",
+        kind: "salary",
         amountMinor: state.draft.incomeAmountMinor!,
         currency: "COP",
         frequency: freq,

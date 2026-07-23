@@ -1,18 +1,25 @@
 import { todayIso } from "./agent/environment";
 import { getDb } from "./db";
 import { newId } from "./ids";
+import { listBankAccounts } from "./import/accounts";
+import { syncAllCreditDebts } from "./import/credit-debt-sync";
 import type {
+  AgentTone,
   Currency,
   Debt,
   DebtKind,
+  DebtPayment,
+  DebtPaymentSource,
   ExchangeRate,
   Goal,
   GoalContribution,
   GoalStatus,
   IncomeCertainty,
   IncomeFrequency,
+  IncomeKind,
   IncomeStream,
   Profile,
+  ProfileActivity,
   Subscription,
   SubscriptionCycle,
 } from "./types";
@@ -27,6 +34,11 @@ type ProfileRow = {
   base_currency: Currency;
   timezone: string;
   display_name: string | null;
+  age: number | null;
+  activity: ProfileActivity | null;
+  profession: string | null;
+  intention: string | null;
+  agent_tone: AgentTone | null;
   cash_on_hand_minor: number | null;
   cash_on_hand_currency: Currency | null;
 };
@@ -34,10 +46,12 @@ type ProfileRow = {
 type IncomeRow = {
   id: string;
   label: string;
+  kind: IncomeKind;
   amount_minor: number;
   currency: Currency;
   frequency: IncomeFrequency;
   certainty: IncomeCertainty;
+  due_day: number | null;
   next_date: string | null;
   archived_at: string | null;
 };
@@ -47,13 +61,37 @@ type DebtRow = {
   label: string;
   kind: DebtKind;
   balance_minor: number;
+  original_balance_minor: number | null;
   currency: Currency;
   min_payment_minor: number | null;
   interest_note: string | null;
   due_day: number | null;
   archived_at: string | null;
   satisfied_month: string | null;
+  instrument_id: string | null;
+  payments_count: number | null;
+  paid_total_minor: number | null;
 };
+
+type DebtPaymentRow = {
+  id: string;
+  debt_id: string;
+  amount_minor: number | null;
+  currency: Currency;
+  period_month: string;
+  paid_at: string;
+  note: string | null;
+  source: DebtPaymentSource;
+};
+
+const DEBT_SELECT = `
+  SELECT d.id, d.label, d.kind, d.balance_minor, d.original_balance_minor,
+         d.currency, d.min_payment_minor, d.interest_note, d.due_day,
+         d.archived_at, d.satisfied_month, d.instrument_id,
+         (SELECT COUNT(*) FROM debt_payment p WHERE p.debt_id = d.id) AS payments_count,
+         (SELECT COALESCE(SUM(p.amount_minor), 0) FROM debt_payment p
+          WHERE p.debt_id = d.id AND p.amount_minor IS NOT NULL) AS paid_total_minor
+  FROM debt d`;
 
 type SubRow = {
   id: string;
@@ -72,6 +110,11 @@ function mapProfile(row: ProfileRow): Profile {
     baseCurrency: row.base_currency,
     timezone: row.timezone,
     displayName: row.display_name,
+    age: row.age ?? null,
+    activity: row.activity ?? null,
+    profession: row.profession ?? null,
+    intention: row.intention ?? null,
+    agentTone: row.agent_tone ?? null,
     cashOnHandMinor: row.cash_on_hand_minor,
     cashOnHandCurrency: row.cash_on_hand_currency,
   };
@@ -81,10 +124,12 @@ function mapIncome(row: IncomeRow): IncomeStream {
   return {
     id: row.id,
     label: row.label,
+    kind: row.kind ?? "other",
     amountMinor: row.amount_minor,
     currency: row.currency,
     frequency: row.frequency,
     certainty: row.certainty,
+    dueDay: row.due_day ?? null,
     nextDate: row.next_date,
     archivedAt: row.archived_at,
   };
@@ -96,12 +141,29 @@ function mapDebt(row: DebtRow): Debt {
     label: row.label,
     kind: row.kind,
     balanceMinor: row.balance_minor,
+    originalBalanceMinor: row.original_balance_minor ?? null,
     currency: row.currency,
     minPaymentMinor: row.min_payment_minor,
     interestNote: row.interest_note,
     dueDay: row.due_day,
     archivedAt: row.archived_at,
     satisfiedMonth: row.satisfied_month ?? null,
+    instrumentId: row.instrument_id ?? null,
+    paymentsCount: row.payments_count ?? 0,
+    paidTotalMinor: row.paid_total_minor ?? 0,
+  };
+}
+
+function mapDebtPayment(row: DebtPaymentRow): DebtPayment {
+  return {
+    id: row.id,
+    debtId: row.debt_id,
+    amountMinor: row.amount_minor,
+    currency: row.currency,
+    periodMonth: row.period_month,
+    paidAt: row.paid_at,
+    note: row.note,
+    source: row.source,
   };
 }
 
@@ -121,13 +183,58 @@ function mapSub(row: SubRow): Subscription {
 export async function loadProfile(): Promise<Profile> {
   const db = await getDb();
   const rows = await db.select<ProfileRow[]>(
-    "SELECT id, base_currency, timezone, display_name, cash_on_hand_minor, cash_on_hand_currency FROM profile WHERE id = 1",
+    `SELECT id, base_currency, timezone, display_name, age, activity, profession,
+            intention, agent_tone, cash_on_hand_minor, cash_on_hand_currency
+     FROM profile WHERE id = 1`,
   );
   const row = rows[0];
   if (!row) {
     throw new Error("Perfil no encontrado");
   }
   return mapProfile(row);
+}
+
+export type ProfilePersonaInput = {
+  displayName: string | null;
+  age: number | null;
+  activity: ProfileActivity | null;
+  profession: string | null;
+  intention: string | null;
+  agentTone: AgentTone | null;
+};
+
+export async function updateProfilePersona(
+  input: ProfilePersonaInput,
+): Promise<void> {
+  const db = await getDb();
+  await db.execute(
+    `UPDATE profile SET
+       display_name = $1,
+       age = $2,
+       activity = $3,
+       profession = $4,
+       intention = $5,
+       agent_tone = $6,
+       updated_at = datetime('now')
+     WHERE id = 1`,
+    [
+      input.displayName,
+      input.age,
+      input.activity,
+      input.profession,
+      input.intention,
+      input.agentTone,
+    ],
+  );
+}
+
+/** Moneda base global: consolida la foto y equivalentes. */
+export async function updateBaseCurrency(currency: Currency): Promise<void> {
+  const db = await getDb();
+  await db.execute(
+    `UPDATE profile SET base_currency = $1, updated_at = datetime('now') WHERE id = 1`,
+    [currency],
+  );
 }
 
 export async function listActiveIncome(): Promise<IncomeStream[]> {
@@ -141,7 +248,7 @@ export async function listActiveIncome(): Promise<IncomeStream[]> {
 export async function listActiveDebts(): Promise<Debt[]> {
   const db = await getDb();
   const rows = await db.select<DebtRow[]>(
-    "SELECT * FROM debt WHERE archived_at IS NULL ORDER BY created_at",
+    `${DEBT_SELECT} WHERE d.archived_at IS NULL ORDER BY d.created_at`,
   );
   return rows.map(mapDebt);
 }
@@ -160,22 +267,37 @@ export async function createIncome(input: {
   currency: Currency;
   frequency: IncomeFrequency;
   certainty?: IncomeCertainty;
+  kind?: IncomeKind;
+  dueDay?: number | null;
 }): Promise<IncomeStream> {
   const db = await getDb();
   const id = newId();
   const certainty = input.certainty ?? "certain";
+  const kind = input.kind ?? "other";
+  const dueDay = input.dueDay ?? null;
   await db.execute(
-    `INSERT INTO income_stream (id, label, amount_minor, currency, frequency, certainty)
-     VALUES ($1, $2, $3, $4, $5, $6)`,
-    [id, input.label, input.amountMinor, input.currency, input.frequency, certainty],
+    `INSERT INTO income_stream (id, label, kind, amount_minor, currency, frequency, certainty, due_day)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+    [
+      id,
+      input.label,
+      kind,
+      input.amountMinor,
+      input.currency,
+      input.frequency,
+      certainty,
+      dueDay,
+    ],
   );
   return {
     id,
     label: input.label,
+    kind,
     amountMinor: input.amountMinor,
     currency: input.currency,
     frequency: input.frequency,
     certainty,
+    dueDay,
     nextDate: null,
     archivedAt: null,
   };
@@ -188,19 +310,26 @@ export async function createDebt(input: {
   currency: Currency;
   minPaymentMinor?: number | null;
   dueDay?: number | null;
+  /** Si no viene, se asume igual al saldo actual (deuda recién abierta). */
+  originalBalanceMinor?: number | null;
 }): Promise<Debt> {
   const db = await getDb();
   const id = newId();
   const minPayment = input.minPaymentMinor ?? null;
   const dueDay = input.dueDay ?? null;
+  const original =
+    input.originalBalanceMinor != null
+      ? input.originalBalanceMinor
+      : input.balanceMinor;
   await db.execute(
-    `INSERT INTO debt (id, label, kind, balance_minor, currency, min_payment_minor, due_day)
-     VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+    `INSERT INTO debt (id, label, kind, balance_minor, original_balance_minor, currency, min_payment_minor, due_day)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
     [
       id,
       input.label,
       input.kind,
       input.balanceMinor,
+      original,
       input.currency,
       minPayment,
       dueDay,
@@ -211,12 +340,16 @@ export async function createDebt(input: {
     label: input.label,
     kind: input.kind,
     balanceMinor: input.balanceMinor,
+    originalBalanceMinor: original,
     currency: input.currency,
     minPaymentMinor: minPayment,
     interestNote: null,
     dueDay,
     archivedAt: null,
     satisfiedMonth: null,
+    instrumentId: null,
+    paymentsCount: 0,
+    paidTotalMinor: 0,
   };
 }
 
@@ -263,15 +396,13 @@ export async function updatePrimaryIncome(input: {
   frequency?: IncomeFrequency;
   currency?: Currency;
 }): Promise<void> {
-  const db = await getDb();
-  const rows = await db.select<{ id: string }[]>(
-    "SELECT id FROM income_stream WHERE archived_at IS NULL ORDER BY created_at LIMIT 1",
-  );
+  const rows = await listActiveIncome();
   const row = rows[0];
   const currency = input.currency ?? "COP";
   if (!row) {
     await createIncome({
       label: "Ingreso principal",
+      kind: "salary",
       amountMinor: input.amountMinor,
       currency,
       frequency: input.frequency ?? "monthly",
@@ -279,32 +410,69 @@ export async function updatePrimaryIncome(input: {
     });
     return;
   }
-  if (input.frequency) {
-    await db.execute(
-      `UPDATE income_stream
-       SET amount_minor = $1, frequency = $2, currency = $3, updated_at = datetime('now')
-       WHERE id = $4`,
-      [input.amountMinor, input.frequency, currency, row.id],
-    );
-  } else if (input.currency) {
-    await db.execute(
-      `UPDATE income_stream
-       SET amount_minor = $1, currency = $2, updated_at = datetime('now')
-       WHERE id = $3`,
-      [input.amountMinor, currency, row.id],
-    );
-  } else {
-    await db.execute(
-      `UPDATE income_stream SET amount_minor = $1, updated_at = datetime('now') WHERE id = $2`,
-      [input.amountMinor, row.id],
-    );
-  }
+  await updateIncome(row.id, {
+    amountMinor: input.amountMinor,
+    frequency: input.frequency,
+    currency: input.currency,
+  });
+}
+
+export async function getIncome(id: string): Promise<IncomeStream | null> {
+  const db = await getDb();
+  const rows = await db.select<IncomeRow[]>(
+    "SELECT * FROM income_stream WHERE id = $1 AND archived_at IS NULL",
+    [id],
+  );
+  const row = rows[0];
+  return row ? mapIncome(row) : null;
+}
+
+export async function updateIncome(
+  id: string,
+  patch: {
+    label?: string;
+    kind?: IncomeKind;
+    amountMinor?: number;
+    currency?: Currency;
+    frequency?: IncomeFrequency;
+    certainty?: IncomeCertainty;
+    dueDay?: number | null;
+  },
+): Promise<void> {
+  const current = await getIncome(id);
+  if (!current) throw new Error("Ingreso no encontrado");
+  const label = patch.label ?? current.label;
+  const kind = patch.kind ?? current.kind;
+  const amountMinor = patch.amountMinor ?? current.amountMinor;
+  const currency = patch.currency ?? current.currency;
+  const frequency = patch.frequency ?? current.frequency;
+  const certainty = patch.certainty ?? current.certainty;
+  const dueDay =
+    patch.dueDay !== undefined ? patch.dueDay : current.dueDay;
+  const db = await getDb();
+  await db.execute(
+    `UPDATE income_stream
+     SET label = $1, kind = $2, amount_minor = $3, currency = $4,
+         frequency = $5, certainty = $6, due_day = $7, updated_at = datetime('now')
+     WHERE id = $8`,
+    [label, kind, amountMinor, currency, frequency, certainty, dueDay, id],
+  );
+}
+
+export async function archiveIncome(id: string): Promise<void> {
+  const db = await getDb();
+  await db.execute(
+    `UPDATE income_stream
+     SET archived_at = datetime('now'), updated_at = datetime('now')
+     WHERE id = $1 AND archived_at IS NULL`,
+    [id],
+  );
 }
 
 export async function getDebt(id: string): Promise<Debt | null> {
   const db = await getDb();
   const rows = await db.select<DebtRow[]>(
-    "SELECT * FROM debt WHERE id = $1 AND archived_at IS NULL",
+    `${DEBT_SELECT} WHERE d.id = $1 AND d.archived_at IS NULL`,
     [id],
   );
   const row = rows[0];
@@ -317,6 +485,7 @@ export async function updateDebt(
     label?: string;
     kind?: DebtKind;
     balanceMinor?: number;
+    originalBalanceMinor?: number | null;
     minPaymentMinor?: number | null;
     currency?: Currency;
     dueDay?: number | null;
@@ -328,6 +497,10 @@ export async function updateDebt(
   const label = patch.label ?? current.label;
   const kind = patch.kind ?? current.kind;
   const balanceMinor = patch.balanceMinor ?? current.balanceMinor;
+  const originalBalanceMinor =
+    patch.originalBalanceMinor !== undefined
+      ? patch.originalBalanceMinor
+      : current.originalBalanceMinor;
   const minPaymentMinor =
     patch.minPaymentMinor !== undefined
       ? patch.minPaymentMinor
@@ -346,14 +519,15 @@ export async function updateDebt(
   const db = await getDb();
   await db.execute(
     `UPDATE debt
-     SET label = $1, kind = $2, balance_minor = $3, min_payment_minor = $4,
-         currency = $5, due_day = $6, satisfied_month = $7,
+     SET label = $1, kind = $2, balance_minor = $3, original_balance_minor = $4,
+         min_payment_minor = $5, currency = $6, due_day = $7, satisfied_month = $8,
          updated_at = datetime('now')
-     WHERE id = $8 AND archived_at IS NULL`,
+     WHERE id = $9 AND archived_at IS NULL`,
     [
       label,
       kind,
       balanceMinor,
+      originalBalanceMinor,
       minPaymentMinor,
       currency,
       dueDay,
@@ -423,11 +597,29 @@ export async function markObligationSatisfied(
 ): Promise<void> {
   const db = await getDb();
   if (kind === "debt") {
+    const debt = await getDebt(id);
+    if (!debt) throw new Error("Deuda no encontrada");
     await db.execute(
       `UPDATE debt SET satisfied_month = $1, updated_at = datetime('now')
        WHERE id = $2 AND archived_at IS NULL`,
       [month, id],
     );
+    // Registra la cuota del mes si aún no hay pago para ese período.
+    const existing = await db.select<{ c: number }[]>(
+      `SELECT COUNT(*) AS c FROM debt_payment
+       WHERE debt_id = $1 AND period_month = $2`,
+      [id, month],
+    );
+    if ((existing[0]?.c ?? 0) === 0) {
+      await addDebtPayment({
+        debtId: id,
+        amountMinor: debt.minPaymentMinor,
+        periodMonth: month,
+        paidAt: `${month}-01`,
+        source: "quick",
+        note: "Marcada pagada este mes",
+      });
+    }
   } else {
     await db.execute(
       `UPDATE subscription SET satisfied_month = $1, updated_at = datetime('now')
@@ -444,10 +636,17 @@ export async function clearObligationSatisfied(
 ): Promise<void> {
   const db = await getDb();
   if (kind === "debt") {
+    const month = currentPeriodMonth();
     await db.execute(
       `UPDATE debt SET satisfied_month = NULL, updated_at = datetime('now')
        WHERE id = $1 AND archived_at IS NULL`,
       [id],
+    );
+    // Solo borra el pago quick del mes (no toca historial del agente/manual).
+    await db.execute(
+      `DELETE FROM debt_payment
+       WHERE debt_id = $1 AND period_month = $2 AND source = 'quick'`,
+      [id, month],
     );
   } else {
     await db.execute(
@@ -466,6 +665,133 @@ export async function deactivateSubscription(id: string): Promise<void> {
      WHERE id = $1 AND active = 1`,
     [id],
   );
+}
+
+// --- Pagos de deuda ---
+
+export async function listDebtPayments(
+  debtId: string,
+): Promise<DebtPayment[]> {
+  const db = await getDb();
+  const rows = await db.select<DebtPaymentRow[]>(
+    `SELECT * FROM debt_payment WHERE debt_id = $1
+     ORDER BY period_month DESC, paid_at DESC`,
+    [debtId],
+  );
+  return rows.map(mapDebtPayment);
+}
+
+/**
+ * Registra una cuota pagada. No baja el saldo por sí sola —
+ * si el pago también reduce el saldo, el agente/UI llama updateDebt aparte.
+ */
+export async function addDebtPayment(input: {
+  debtId: string;
+  amountMinor?: number | null;
+  periodMonth?: string;
+  paidAt?: string;
+  note?: string | null;
+  source?: DebtPaymentSource;
+  /** Si true, baja balance_minor por amountMinor (nunca bajo 0). */
+  applyToBalance?: boolean;
+}): Promise<DebtPayment> {
+  const debt = await getDebt(input.debtId);
+  if (!debt) throw new Error("Deuda no encontrada");
+
+  const periodMonth = input.periodMonth ?? currentPeriodMonth();
+  const paidAt = input.paidAt ?? todayIso();
+  const amountMinor =
+    input.amountMinor !== undefined ? input.amountMinor : null;
+  const source = input.source ?? "manual";
+  const id = newId();
+
+  const db = await getDb();
+  await db.execute(
+    `INSERT INTO debt_payment
+       (id, debt_id, amount_minor, currency, period_month, paid_at, note, source)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+    [
+      id,
+      input.debtId,
+      amountMinor,
+      debt.currency,
+      periodMonth,
+      paidAt,
+      input.note ?? null,
+      source,
+    ],
+  );
+
+  if (
+    input.applyToBalance &&
+    amountMinor != null &&
+    amountMinor > 0
+  ) {
+    const next = Math.max(0, debt.balanceMinor - amountMinor);
+    await db.execute(
+      `UPDATE debt SET balance_minor = $1, updated_at = datetime('now')
+       WHERE id = $2 AND archived_at IS NULL`,
+      [next, input.debtId],
+    );
+  }
+
+  // Si el pago es del mes corriente, marca satisfied.
+  if (periodMonth === currentPeriodMonth()) {
+    await db.execute(
+      `UPDATE debt SET satisfied_month = $1, updated_at = datetime('now')
+       WHERE id = $2 AND archived_at IS NULL`,
+      [periodMonth, input.debtId],
+    );
+  }
+
+  return {
+    id,
+    debtId: input.debtId,
+    amountMinor,
+    currency: debt.currency,
+    periodMonth,
+    paidAt,
+    note: input.note ?? null,
+    source,
+  };
+}
+
+/**
+ * Registra N cuotas pasadas sin monto (cuando el usuario dice
+ * "ya pagué 5 cuotas" sin detallar montos).
+ */
+export async function addPastDebtInstallments(input: {
+  debtId: string;
+  count: number;
+  /** Mes de la última cuota pagada (YYYY-MM); default = mes anterior. */
+  lastPeriodMonth?: string;
+  note?: string | null;
+}): Promise<number> {
+  if (input.count <= 0) return 0;
+  const debt = await getDebt(input.debtId);
+  if (!debt) throw new Error("Deuda no encontrada");
+
+  let cursor = input.lastPeriodMonth;
+  if (!cursor) {
+    const [y, m] = currentPeriodMonth().split("-").map(Number);
+    const d = new Date(y, m - 2, 1); // mes anterior
+    cursor = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+  }
+
+  for (let i = 0; i < input.count; i++) {
+    const [y, m] = cursor.split("-").map(Number);
+    const period = new Date(y, m - 1 - i, 1);
+    const periodMonth = `${period.getFullYear()}-${String(period.getMonth() + 1).padStart(2, "0")}`;
+    await addDebtPayment({
+      debtId: input.debtId,
+      amountMinor: null,
+      periodMonth,
+      paidAt: `${periodMonth}-01`,
+      source: "agent",
+      note: input.note ?? `Cuota histórica (${i + 1}/${input.count})`,
+    });
+  }
+  return input.count;
 }
 
 // --- Metas ---
@@ -670,15 +996,25 @@ export async function upsertExchangeRate(rate: ExchangeRate): Promise<void> {
 }
 
 export async function loadLedgerSnapshot() {
-  const [profile, incomes, debts, subscriptions, goals, exchangeRates] =
-    await Promise.all([
-      loadProfile(),
-      listActiveIncome(),
-      listActiveDebts(),
-      listActiveSubscriptions(),
-      listActiveGoals(),
-      listExchangeRates(),
-    ]);
+  const [
+    profile,
+    incomes,
+    subscriptions,
+    goals,
+    accounts,
+    exchangeRates,
+  ] = await Promise.all([
+    loadProfile(),
+    listActiveIncome(),
+    listActiveSubscriptions(),
+    listActiveGoals(),
+    listBankAccounts(),
+    listExchangeRates(),
+  ]);
+
+  // Tarjetas con deuda declarada → aparecen en Obligaciones.
+  await syncAllCreditDebts(accounts);
+  const debts = await listActiveDebts();
 
   const rates: { USDCOP?: number; MXNCOP?: number } = {};
   for (const r of exchangeRates) {
@@ -686,5 +1022,5 @@ export async function loadLedgerSnapshot() {
     if (r.pair === "MXNCOP") rates.MXNCOP = r.rate;
   }
 
-  return { profile, incomes, debts, subscriptions, goals, rates };
+  return { profile, incomes, debts, subscriptions, goals, accounts, rates };
 }

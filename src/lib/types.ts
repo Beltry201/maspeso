@@ -2,14 +2,38 @@ export type Currency = "COP" | "USD" | "MXN";
 
 export type IncomeFrequency = "weekly" | "biweekly" | "monthly" | "irregular";
 export type IncomeCertainty = "certain" | "likely" | "variable";
+/** Origen del ingreso planificado (no historial de nómina). */
+export type IncomeKind =
+  | "salary"
+  | "freelance"
+  | "assets"
+  | "bonus"
+  | "other";
 export type DebtKind = "credit_card" | "student" | "consumer" | "other";
 export type SubscriptionCycle = "weekly" | "monthly" | "yearly";
+
+/** Situación de vida (settings → Tú). */
+export type ProfileActivity =
+  | "study"
+  | "first_job"
+  | "stable_job"
+  | "freelance"
+  | "other";
+
+/** Calibra dureza del lenguaje; no cambia el norte del agente. */
+export type AgentTone = "direct" | "balanced" | "soft";
 
 export type Profile = {
   id: 1;
   baseCurrency: Currency;
   timezone: string;
   displayName: string | null;
+  age: number | null;
+  activity: ProfileActivity | null;
+  profession: string | null;
+  /** Carta libre: metas, cómo quiere que le hablen, restricciones. */
+  intention: string | null;
+  agentTone: AgentTone | null;
   cashOnHandMinor: number | null;
   cashOnHandCurrency: Currency | null;
 };
@@ -17,12 +41,28 @@ export type Profile = {
 export type IncomeStream = {
   id: string;
   label: string;
+  kind: IncomeKind;
   amountMinor: number;
   currency: Currency;
   frequency: IncomeFrequency;
   certainty: IncomeCertainty;
+  /** Día del mes en que suele entrar (1–31). */
+  dueDay: number | null;
   nextDate: string | null;
   archivedAt: string | null;
+};
+
+/** Línea de ingreso en la foto (mensualizado en COP). */
+export type IncomeLine = {
+  id: string;
+  label: string;
+  kind: IncomeKind;
+  amountMinorCop: number;
+  certainty: IncomeCertainty;
+  dueDay: number | null;
+  dueLabel: string;
+  /** Cierta o bastante segura → cuenta para Libre. */
+  countsForFree: boolean;
 };
 
 export type Debt = {
@@ -30,6 +70,8 @@ export type Debt = {
   label: string;
   kind: DebtKind;
   balanceMinor: number;
+  /** Saldo con el que nació la deuda (para ver cuánto va pagado). */
+  originalBalanceMinor: number | null;
   currency: Currency;
   minPaymentMinor: number | null;
   interestNote: string | null;
@@ -37,6 +79,29 @@ export type Debt = {
   archivedAt: string | null;
   /** YYYY-MM: pagada o actualizada este período → sale del preview de la foto. */
   satisfiedMonth: string | null;
+  /** Si viene de un instrumento crédito (módulo Liquidez). */
+  instrumentId: string | null;
+  /** Cuotas registradas en debt_payment. */
+  paymentsCount: number;
+  /** Suma de pagos con monto conocido (moneda de la deuda). */
+  paidTotalMinor: number;
+};
+
+export type DebtPaymentSource = "quick" | "agent" | "manual";
+
+/** Una cuota pagada (registro histórico; no muta el saldo por sí sola). */
+export type DebtPayment = {
+  id: string;
+  debtId: string;
+  /** null = cuota registrada sin monto conocido. */
+  amountMinor: number | null;
+  currency: Currency;
+  /** YYYY-MM de la cuota que cubre. */
+  periodMonth: string;
+  /** YYYY-MM-DD. */
+  paidAt: string;
+  note: string | null;
+  source: DebtPaymentSource;
 };
 
 export type Subscription = {
@@ -101,9 +166,36 @@ export type UpcomingObligation = {
   amountMinorCop: number;
   kind: "debt" | "subscription";
   dueLabel: string;
+  dueDay: number | null;
+};
+
+/** Instrumento débito/wallet como fila de liquidez (crédito no suma: es deuda). */
+export type LiquidityAccount = {
+  instrumentId: string;
+  institution: string;
+  label: string;
+  kind: InstrumentKind;
+  currency: Currency;
+  balanceMinor: number | null;
+  balanceCopMinor: number | null;
+  balanceUpdatedAt: string | null;
+};
+
+export type LiquiditySummary = {
+  /** Suma en moneda base de saldos declarados + efectivo residual; null = nada declarado. */
+  totalCopMinor: number | null;
+  accounts: LiquidityAccount[];
+  /** Minor units originales por divisa (incluye efectivo residual). */
+  byCurrency: Partial<Record<Currency, number>>;
+  /** Efectivo fuera de banco (profile.cashOnHand). */
+  cashExtraMinor: number | null;
+  cashExtraCurrency: Currency | null;
+  /** Cuentas débito/wallet sin saldo declarado. */
+  unknownBalances: number;
 };
 
 export type MoneyPicture = {
+  /** Montos `*Cop` / `*CopMinor` están en unidades menores de `baseCurrency`. */
   freeThisMonthCop: number | null;
   incomeMonthCop: number;
   obligationsMonthCop: number;
@@ -111,6 +203,12 @@ export type MoneyPicture = {
   runwayIncomplete: boolean;
   /** Top pendientes del mes (no satisfied este período). */
   upcoming: UpcomingObligation[];
+  /** Todas las pendientes del mes, en orden de vencimiento. */
+  pendingObligations: UpcomingObligation[];
+  /** Streams de ingreso activos, mensualizados en moneda base. */
+  incomeLines: IncomeLine[];
+  /** Liquidez por cuenta/divisa (bancos con saldo + efectivo). */
+  liquidity: LiquiditySummary;
   /** Hay deudas o suscripciones activas (aunque el preview esté vacío). */
   hasObligations: boolean;
   /** Meta destacada (deadline más cercana). */
@@ -139,6 +237,20 @@ export type Instrument = {
   label: string;
   last4: string | null;
   archivedAt: string | null;
+  /**
+   * Saldo declarado (moneda de la cuenta); null = desconocido.
+   * Débito/wallet → liquidez. Crédito → deuda a la fecha.
+   */
+  balanceMinor: number | null;
+  balanceUpdatedAt: string | null;
+  /** Día del mes (1–31) del próximo pago para no generar interés. Solo crédito. */
+  paymentDueDay: number | null;
+  /** Día del mes (1–31) de corte del extracto. Distinto del pago. Solo crédito. */
+  statementCloseDay: number | null;
+  /** Nombre comercial de la tarjeta (ej. "Visa Clásica Bancolombia"). */
+  productLabel: string | null;
+  /** Notas del producto: tasas, beneficios, contexto (suele venir del agente + webSearch). */
+  productContext: string | null;
 };
 
 export type BankAccountWithInstruments = BankAccount & {

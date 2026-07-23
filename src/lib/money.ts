@@ -12,7 +12,11 @@ export const DEFAULT_FX_RATES: Required<Pick<FxRates, "USDCOP" | "MXNCOP">> = {
   MXNCOP: 220,
 };
 
-/** Formatea montos en unidades menores → display (COP sin decimales). */
+/**
+ * Formatea montos en unidades menores → display (COP sin decimales).
+ * Siempre con código de divisa: "$ 5.973.828 COP" — el símbolo $ solo es ambiguo
+ * entre COP/USD/MXN.
+ */
 export function formatMoney(
   amountMinor: number,
   currency: Currency = "COP",
@@ -20,12 +24,14 @@ export function formatMoney(
   const decimals = currency === "COP" ? 0 : 2;
   const amount = amountMinor / (currency === "COP" ? 1 : 100);
 
-  return new Intl.NumberFormat("es-CO", {
+  const formatted = new Intl.NumberFormat("es-CO", {
     style: "currency",
     currency,
+    currencyDisplay: "narrowSymbol",
     maximumFractionDigits: decimals,
     minimumFractionDigits: decimals,
   }).format(amount);
+  return `${formatted} ${currency}`;
 }
 
 /** Convierte a COP. USD/MXN: amount_minor está en centavos; rate = COP por 1 unidad. */
@@ -43,6 +49,34 @@ export function toCopMinor(
   }
   const rate = rates.MXNCOP ?? DEFAULT_FX_RATES.MXNCOP;
   return Math.round(major * rate);
+}
+
+/** Convierte a la moneda base del perfil (COP pesos; USD/MXN centavos). */
+export function toBaseMinor(
+  amountMinor: number,
+  currency: Currency,
+  base: Currency,
+  rates: FxRates,
+): number {
+  return convertMinor(amountMinor, currency, base, rates);
+}
+
+/** Convierte amount_minor entre divisas (COP = pesos; USD/MXN = centavos). */
+export function convertMinor(
+  amountMinor: number,
+  from: Currency,
+  to: Currency,
+  rates: FxRates,
+): number {
+  if (from === to) return amountMinor;
+  const cop = toCopMinor(amountMinor, from, rates);
+  if (to === "COP") return cop;
+  if (to === "USD") {
+    const rate = rates.USDCOP ?? DEFAULT_FX_RATES.USDCOP;
+    return Math.round((cop / rate) * 100);
+  }
+  const rate = rates.MXNCOP ?? DEFAULT_FX_RATES.MXNCOP;
+  return Math.round((cop / rate) * 100);
 }
 
 /**

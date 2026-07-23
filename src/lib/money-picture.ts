@@ -2,13 +2,18 @@ import { todayIso } from "./agent/environment";
 import {
   monthlyFromCycle,
   monthlyFromFrequency,
-  toCopMinor,
+  toBaseMinor,
 } from "./money";
 import type {
+  BankAccountWithInstruments,
+  Currency,
   Debt,
   Goal,
   HeroGoal,
+  IncomeLine,
   IncomeStream,
+  LiquidityAccount,
+  LiquiditySummary,
   MoneyPicture,
   Profile,
   Subscription,
@@ -64,17 +69,79 @@ export function pickHeroGoal(goals: Goal[]): HeroGoal | null {
   return listActiveHeroGoals(goals)[0] ?? null;
 }
 
+/** Liquidez: saldos declarados de débito/wallet + efectivo residual del perfil. */
+function computeLiquidity(
+  profile: Profile,
+  accounts: BankAccountWithInstruments[],
+  rates: Rates,
+): LiquiditySummary {
+  const base = profile.baseCurrency;
+  const rows: LiquidityAccount[] = [];
+  for (const acc of accounts) {
+    for (const inst of acc.instruments) {
+      if (inst.kind === "credit") continue;
+      rows.push({
+        instrumentId: inst.id,
+        institution: acc.institution,
+        label: inst.label,
+        kind: inst.kind,
+        currency: acc.currency,
+        balanceMinor: inst.balanceMinor,
+        balanceCopMinor:
+          inst.balanceMinor == null
+            ? null
+            : toBaseMinor(inst.balanceMinor, acc.currency, base, rates),
+        balanceUpdatedAt: inst.balanceUpdatedAt,
+      });
+    }
+  }
+
+  const known = rows.filter((r) => r.balanceMinor != null);
+  const byCurrency: Partial<Record<Currency, number>> = {};
+  let totalCop = 0;
+  for (const r of known) {
+    byCurrency[r.currency] = (byCurrency[r.currency] ?? 0) + r.balanceMinor!;
+    totalCop += r.balanceCopMinor!;
+  }
+
+  const cashExtraMinor = profile.cashOnHandMinor;
+  const cashExtraCurrency = profile.cashOnHandCurrency;
+  if (cashExtraMinor != null && cashExtraCurrency != null) {
+    byCurrency[cashExtraCurrency] =
+      (byCurrency[cashExtraCurrency] ?? 0) + cashExtraMinor;
+    totalCop += toBaseMinor(cashExtraMinor, cashExtraCurrency, base, rates);
+  }
+
+  const hasAny = known.length > 0 || cashExtraMinor != null;
+  // Saldos conocidos primero (mayor → menor), luego las que faltan por declarar.
+  rows.sort(
+    (a, b) => (b.balanceCopMinor ?? -1) - (a.balanceCopMinor ?? -1),
+  );
+
+  return {
+    totalCopMinor: hasAny ? totalCop : null,
+    accounts: rows,
+    byCurrency,
+    cashExtraMinor,
+    cashExtraCurrency,
+    unknownBalances: rows.length - known.length,
+  };
+}
+
 export function computeMoneyPicture(input: {
   profile: Profile;
   incomes: IncomeStream[];
   debts: Debt[];
   subscriptions: Subscription[];
   goals?: Goal[];
+  accounts?: BankAccountWithInstruments[];
   rates?: Rates;
 }): MoneyPicture {
   const rates = input.rates ?? DEFAULT_RATES;
   const { profile, incomes, debts, subscriptions } = input;
   const goals = input.goals ?? [];
+  const accounts = input.accounts ?? [];
+  const base = profile.baseCurrency;
 
   const baseIncomes = incomes.filter(
     (i) => i.certainty === "certain" || i.certainty === "likely",
@@ -82,20 +149,44 @@ export function computeMoneyPicture(input: {
 
   const incomeMonthCop = baseIncomes.reduce((sum, i) => {
     const monthly = monthlyFromFrequency(i.amountMinor, i.frequency);
-    return sum + toCopMinor(monthly, i.currency, rates);
+    return sum + toBaseMinor(monthly, i.currency, base, rates);
   }, 0);
+
+  const incomeLines: IncomeLine[] = incomes
+    .map((i) => {
+      const monthly = monthlyFromFrequency(i.amountMinor, i.frequency);
+      const amountMinorCop = toBaseMinor(monthly, i.currency, base, rates);
+      const countsForFree =
+        i.certainty === "certain" || i.certainty === "likely";
+      return {
+        id: i.id,
+        label: i.label,
+        kind: i.kind,
+        amountMinorCop,
+        certainty: i.certainty,
+        dueDay: i.dueDay,
+        dueLabel: dueDayLabel(i.dueDay),
+        countsForFree,
+      };
+    })
+    .sort(
+      (a, b) =>
+        (a.dueDay ?? 99) - (b.dueDay ?? 99) ||
+        b.amountMinorCop - a.amountMinorCop,
+    );
 
   const debtObligations = debts.map((d) => {
     const payment =
       d.minPaymentMinor ??
       Math.max(Math.round(d.balanceMinor * 0.03), d.currency === "COP" ? 50_000 : 500);
-    const amountMinorCop = toCopMinor(payment, d.currency, rates);
+    const amountMinorCop = toBaseMinor(payment, d.currency, base, rates);
     return {
       id: d.id,
       label: d.label,
       amountMinorCop,
       kind: "debt" as const,
       dueLabel: dueDayLabel(d.dueDay),
+      dueDay: d.dueDay,
       sortKey: d.dueDay ?? 99,
       pending: isPendingThisMonth(d.satisfiedMonth),
     };
@@ -103,13 +194,14 @@ export function computeMoneyPicture(input: {
 
   const subObligations = subscriptions.map((s) => {
     const monthly = monthlyFromCycle(s.amountMinor, s.cycle);
-    const amountMinorCop = toCopMinor(monthly, s.currency, rates);
+    const amountMinorCop = toBaseMinor(monthly, s.currency, base, rates);
     return {
       id: s.id,
       label: s.label,
       amountMinorCop,
       kind: "subscription" as const,
       dueLabel: s.cycle === "yearly" ? "Equiv. mensual" : "Este mes",
+      dueDay: null,
       sortKey: 50,
       pending: isPendingThisMonth(s.satisfiedMonth),
     };
@@ -125,30 +217,26 @@ export function computeMoneyPicture(input: {
     ? incomeMonthCop - obligationsMonthCop
     : null;
 
+  // Liquidez: saldos por cuenta (+ efectivo) → runway derivado.
+  const liquidity = computeLiquidity(profile, accounts, rates);
+
   let runwayMonths: number | null = null;
   let runwayIncomplete = true;
-  if (
-    profile.cashOnHandMinor != null &&
-    profile.cashOnHandCurrency != null &&
-    obligationsMonthCop > 0
-  ) {
-    const cashCop = toCopMinor(
-      profile.cashOnHandMinor,
-      profile.cashOnHandCurrency,
-      rates,
-    );
-    runwayMonths = Math.round((cashCop / obligationsMonthCop) * 10) / 10;
+  if (liquidity.totalCopMinor != null && obligationsMonthCop > 0) {
+    runwayMonths =
+      Math.round((liquidity.totalCopMinor / obligationsMonthCop) * 10) / 10;
     runwayIncomplete = false;
-  } else if (profile.cashOnHandMinor == null) {
-    runwayIncomplete = true;
   }
 
   // Preview de la foto: solo pendientes (no pagadas / no actualizadas este mes).
-  const upcoming: UpcomingObligation[] = [...debtObligations, ...subObligations]
+  const pendingObligations: UpcomingObligation[] = [
+    ...debtObligations,
+    ...subObligations,
+  ]
     .filter((o) => o.pending)
     .sort((a, b) => a.sortKey - b.sortKey || b.amountMinorCop - a.amountMinorCop)
-    .slice(0, 3)
     .map(({ sortKey: _s, pending: _p, ...rest }) => rest);
+  const upcoming = pendingObligations.slice(0, 3);
 
   const hasObligations = debts.length > 0 || subscriptions.length > 0;
 
@@ -165,6 +253,9 @@ export function computeMoneyPicture(input: {
     runwayMonths,
     runwayIncomplete,
     upcoming,
+    pendingObligations,
+    incomeLines,
+    liquidity,
     hasObligations,
     heroGoal: pickHeroGoal(goals),
     activeGoals: listActiveHeroGoals(goals),
