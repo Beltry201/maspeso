@@ -15,8 +15,9 @@
 | Onboarding | Captura mínima conversacional (ver catálogo) | Anti-mega-form |
 | Deuda educativa | `DebtKind.education` | Narrativa real CO; sin módulo ICETEX especial |
 | Intereses | `interestNote` texto libre opcional | Usuario no sabe TEA; agente puede estimar después |
-| Liquidez / runway | Campo opcional en Profile o Account simple `cashOnHand` | Si no hay, runway marcado incompleto |
-| Cuentas múltiples | **Entran por imports** (Fase 4): `bank_account` → `instrument` (débito/crédito/wallet) anclan extractos; **no** open banking ni reemplazan `cashOnHand`/runway | Ver [imports](../domains/imports.md) |
+| Liquidez / runway | **Saldos por instrumento** (`instrument.balance_minor`, debit/wallet) + `cashOnHand` como efectivo residual; runway = suma eq. COP / obligaciones mensuales | Si no hay nada declarado, runway marcado incompleto |
+| Cuentas múltiples | **Entran por imports** (Fase 4): `bank_account` → `instrument` (débito/crédito/wallet) anclan extractos y, con saldo declarado, **sí alimentan liquidez/runway**; **no** open banking | Ver [imports](../domains/imports.md) |
+| Briefing de la Foto | LLM al abrir/refrescar con cache local (`foto_briefing`, epoch + TTL); fallback determinístico sin modelo | Ver [money-picture](../domains/money-picture.md) |
 
 ## Aún abiertos (no bloquean schema)
 

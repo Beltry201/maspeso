@@ -4,20 +4,35 @@
 
 ## Tesis
 
-Obligaciones con saldo. El valor no es el CRUD: es el **orden de ataque** que da el agente.
+Obligaciones con saldo. El valor no es el CRUD: es el **orden de ataque** que da el agente — y el historial de cuotas para saber cuánto va pagado.
 
 ## Modelo mental
 
-`Debt`: label, kind (`credit_card|consumer_loan|education|other`), balance, currency, minPayment?, interestNote?, dueDay?.
+`Debt`: label, kind (`credit_card|student|consumer|other`), balance, **originalBalance**, currency, minPayment?, interestNote?, dueDay?, paymentsCount, paidTotal.
+
+`DebtPayment`: una cuota registrada (periodMonth YYYY-MM, amount opcional, paidAt, source = quick|agent|manual).
 
 Crédito rotativo (tarjeta) y crédito de cuota fija comparten entidad; `kind` diferencia el consejo.
 
 ## Captura mínima
 
 - Nombre ("Tarjeta Bancolombia", "ICETEX").
-- Saldo (aprox OK).
+- Saldo actual (aprox OK).
+- Saldo original (si ya llevaba cuotas; si no, = saldo actual).
 - Cuota mínima o cuota fija si la sabe.
 - Tasa: opcional; texto libre (`interestNote`) — "2,5% mensual" vale.
+- Cuotas ya pagadas: el agente puede registrar N históricas (`add_past_installments`) o un pago concreto (`add_debt_payment`).
+
+## Registro de pagos
+
+| Acción | Qué hace |
+|--------|----------|
+| Botón "Marcar pagada" | `satisfied_month` + fila `debt_payment` (source=quick, monto = cuota mínima si hay) |
+| "Pendiente" | Quita `satisfied_month` y borra solo el pago quick del mes |
+| `add_debt_payment` | Registra cuota (pasada o actual); opcional `applyToBalance` baja el saldo |
+| `add_past_installments` | N cuotas históricas sin monto ("ya pagué 5") |
+
+El saldo **no** se recalcula solo desde la suma de pagos: el usuario/agente declara el saldo actual. El historial sirve para progreso y para que el agente sepa cuántas cuotas van.
 
 ## Qué hace el agente
 
@@ -25,16 +40,26 @@ Crédito rotativo (tarjeta) y crédito de cuota fija comparten entidad; `kind` d
 - Traduce costo: "esto te cuesta ~X/mes en intereses" cuando pueda estimar.
 - Prioriza mora / dueDay cercano en la foto.
 - Educación (ICETEX): tono sin culpa; plan realista.
+- Usa `listDebts` (saldo + original + cuotas) y `listDebtPayments` para el detalle.
 
 ## UX
 
 - No hay tabla tipo banco como home.
-- Lista accesible desde agente o sección secundaria "Obligaciones".
+- Lista en **Obligaciones**: "Marcar pagada" → chip "Pagada" + acción secundaria "Pendiente" (no "Deshacer").
+- Muestra cuotas pagadas y saldo original cuando difiere del actual.
+
+## Fecha "libre de deudas" (ADR 004, amarre 2)
+
+- Derivación determinística en `src/lib/debt-free.ts`: cada deuda se proyecta **en su propia moneda** al ritmo de su cuota actual (mínima/fija); la fecha es el máximo. Sin FX ni estrategia — es "a este ritmo", no un plan.
+- Tasa desde `interestNote` (texto libre): "2,5% mensual" · "28.75% anual/E.A." (→ efectiva mensual) · sin unidad: ≤5% se lee mensual, más alto anual · "sin interés"/"0%" → 0.
+- Si falta cuota o tasa → la línea dice **qué falta** en vez de inventar (seed al agente para capturarlo una deuda a la vez). Si una cuota no cubre sus intereses → estado "estancada".
+- UI: una línea bajo "Para pagar este mes" en la Foto (`DebtFreeLine`). Agente: `getDebtFreeProjection` lee el mismo número; nunca recalcula a mano.
 
 ## Decisiones cerradas
 
-- Sin simulación de amortización completa en UI primaria.
+- Sin simulación de amortización completa en UI primaria (la fecha derivada no la contradice: es una línea, no un simulador).
 - Sin buró de crédito / Datacrédito.
+- Pagos son registro histórico; bajar saldo es explícito (`applyToBalance` o `update_debt`).
 
 ## Aún abiertos
 

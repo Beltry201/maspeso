@@ -6,7 +6,7 @@ Checklist para schema local. Atributos = mínimos; ampliar solo con requisito cl
 
 | Entidad | Attrs esenciales | Acciones | Relaciona con |
 |---------|------------------|----------|---------------|
-| **Profile** | baseCurrency=COP, timezone, displayName? | create, update | todo |
+| **Profile** | baseCurrency=COP, timezone, displayName?, age?, activity?, profession?, intention?, agentTone? | create, update | todo |
 | **IncomeStream** | label, amount, currency, frequency, certainty, nextDate? | create, update, archive | Profile |
 | **Receivable** | label, amount, currency, dueDate?, status, counterparty? | create, markPaid, writeOff | Profile |
 | **Debt** | label, kind, balance, currency, minPayment?, interestNote?, dueDay? | create, updateBalance, recordPayment, archive | Profile |

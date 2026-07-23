@@ -1,10 +1,10 @@
 # Money picture — foto del dinero
 
-**Estado: CERRADA** · Pantalla primaria del producto.
+**Estado: CERRADA** · Pantalla primaria del producto. Job: **situación + briefing** — entender ahora y saber qué mover primero.
 
 ## Tesis
 
-El usuario abre la app y en **una mirada** entiende: ¿me alcanza?, ¿cuánto tengo libre?, ¿qué viene? Sin dashboard de 12 KPIs.
+El usuario abre la app y en **una mirada** entiende: ¿me alcanza?, ¿cuánto tengo libre?, ¿qué viene, en qué orden se paga y qué dice el agente? Sin dashboard de 12 KPIs iguales: composición con jerarquía (ancla numérica + firma del agente + bloques de apoyo).
 
 ## Modelo mental
 
@@ -14,33 +14,47 @@ Ingresos del periodo
 − Aportes a metas ya comprometidos
 = Libre este periodo
 
-Liquidez declarada / gasto esencial mensual ≈ Runway (meses)
+Liquidez = Σ saldos declarados (débito/wallet, eq. COP) + efectivo fuera de banco
+Liquidez / obligaciones mensuales ≈ Runway (meses)
 ```
+
+## Liquidez por cuenta
+
+- `instrument.balance_minor` (nullable = desconocido): saldo declarado por instrumento. Solo **debit/wallet** cuentan como liquidez; **credit** es deuda, nunca suma al runway.
+- `profile.cashOnHand` queda como **efectivo fuera de banco** (residual); la UI lo muestra como fila "Efectivo / sin banco".
+- Captura mínima: el briefing o la fila "sin saldo" piden los saldos que faltan, **una cuenta a la vez**, vía `set_instrument_balance` (propuesta + Aplicar).
 
 ## Captura mínima
 
-Para una foto útil hace falta al menos: un ingreso, liquidez opcional (`cashOnHand`), y las obligaciones que el usuario recuerde. Si falta liquidez → runway = "aún no sé; dime cuánto tienes a mano".
+Para una foto útil hace falta al menos: un ingreso, liquidez opcional (saldos de cuentas y/o `cashOnHand`), y las obligaciones que el usuario recuerde. Si falta liquidez → runway = "aún no sé; dime cuánto tienes a mano".
 
-## Qué hace el agente
+## Briefing del agente (firma de la Foto)
 
-- Explica la foto en una frase.
-- Señala la próxima presión (pago grande).
-- Invita a completar el hueco que más mueve el número.
+- Al abrir/refrescar la Foto, un LLM lee el ledger y devuelve: `headline` (una frase dura), 3–5 `items` (alert / opportunity / action, cada uno con `seed` para continuar en el chat) y `debtOrder` (orden de ataque con porqué).
+- **Cache local** (`foto_briefing`, fila única): se invalida por cambio de ledger (epoch) o TTL ~12 h; botón Actualizar fuerza regeneración.
+- Sin modelo conectado o si falla → fallback determinístico local (reglas, sin inventar cifras).
+- Tono: crítico hacia patrimonio (ver [master-agent](master-agent.md) → Norte).
 
 ## UX
 
-| Elemento | Regla |
-|----------|-------|
-| Hero | Un número: libre (COP) o runway |
-| Secundario | Próximas 3 obligaciones |
-| CTA | "Hablar con el agente" / acción sugerida |
-| Multi-divisa | Equivalente COP; desglose opcional |
+| Bloque | Regla |
+|--------|-------|
+| Ancla | Un número: libre (COP); runway **visual** (12 segmentos de mes) debajo |
+| Briefing | Firma de la Foto (asesor). Headline + items accionables; click abre el agente con `seed`. **Colapsable** (persiste); plegado muestra headline |
+| Lo que entra | Streams del plan (certain/likely); link a Ingresos |
+| Liquidez | Banco/instrumento · moneda · saldo · eq. COP; "sin saldo" pide declarar |
+| Orden de pago | Pendientes del mes en orden de ataque (`debtOrder` del briefing; fallback dueDay + monto) con fecha |
+| Libre de deudas | Línea bajo el orden de pago (ADR 004): fecha a ritmo de cuotas actuales, o qué falta (cuota/tasa) con seed al agente. Ver [debts-credits](debts-credits.md) |
+| Visuales | Calendario 12 meses (carga de obligaciones + hitos de metas) · tendencia neto acumulado con banda pesimista/optimista (percentiles 25/75 del histórico; sin predicción de mercado) |
+| Metas | **Todas** las activas, compactas; trabajo profundo sigue en Metas |
+| Acciones rápidas | Hablar · Traer extracto · Registrar movimiento · Registrar ingreso · Actualizar liquidez · Nueva meta |
+| Multi-divisa | Equivalente COP; monto original visible |
+| Canvas | Foto usa canvas ancho (`max-w-6xl`); vistas de lectura siguen estrechas |
 
 ## Decisiones cerradas
 
 - MoneyPicture es **derivado**, no ledger.
+- Runway se deriva de la **suma de saldos declarados + efectivo**; si no hay nada declarado, runway incompleto.
+- El briefing es LLM cacheado, nunca bloquea el render del resto de la Foto.
 - Primer viewport ≠ lista de todas las entidades.
-
-## Aún abiertos
-
-- ¿Mostrar libre o runway como hero por defecto? Preferencia: **libre** si hay ingresos del periodo; si no, runway o "completa ingreso".
+- Hero por defecto: **libre** si hay ingresos del periodo; si no, placeholder + CTA al agente.

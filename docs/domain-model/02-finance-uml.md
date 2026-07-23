@@ -7,6 +7,11 @@ classDiagram
   class Profile {
     id
     displayName
+    age
+    activity
+    profession
+    intention
+    agentTone
     baseCurrency COP
     timezone
   }
@@ -14,6 +19,7 @@ classDiagram
   class IncomeStream {
     id
     label
+    kind
     amount
     currency
     frequency
@@ -131,7 +137,7 @@ Value object / DTO calculado:
 
 `Currency`: COP | USD | MXN  
 `IncomeFrequency`: monthly | biweekly | weekly | irregular  
-`IncomeCertainty`: fixed | likely | uncertain  
+`IncomeCertainty`: certain | likely | variable  
 `ReceivableStatus`: open | paid | written_off  
 `DebtKind`: credit_card | consumer_loan | education | other  
 `SubscriptionCycle`: monthly | yearly | weekly  

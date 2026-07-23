@@ -29,6 +29,7 @@ Qué es y qué NO es Maspeso. Todo lo de la columna "NO es" se rechaza en diseñ
 - Datos financieros en disco local del usuario; sin telemetría de montos.
 - La llamada al LLM envía el **mínimo contexto necesario** para la pregunta en curso, no el ledger completo por defecto.
 - Exportar/borrar todo: siempre disponible, sin fricción.
+- **Beta (círculo cerrado):** behavior analytics **local** (sesiones, clics, orden de features) en SQLite, exportable a JSON. Sin montos ni texto de chat. Ver [ADR 003](decisions/003-beta-behavior-analytics-local.md).
 
 ## Regla de oro
 

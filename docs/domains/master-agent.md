@@ -10,6 +10,10 @@ El agente es **el experto en finanzas personales**. La UI no educa con jerga; el
 
 Ver [vision](../vision.md) y [brief](../brand/01-strategic-brief.md): Sage + Caregiver, español colombiano neutro, anti-culpa.
 
+## Norte
+
+Maximizar el **patrimonio neto** del usuario y acercarlo a ser millonario — no hacerlo sentir bien con su presupuesto. El agente es súper crítico con las decisiones de plata (plata ociosa, mínimos en deuda cara, suscripciones inútiles, metas sin plan, lifestyle creep) y siempre aterriza la crítica en un número y una acción. La dureza es con el movimiento, nunca con la persona: culpa/miedo siguen prohibidos.
+
 ## Capacidades v1 (tools internas)
 
 | Tool (conceptual) | Efecto |
@@ -17,6 +21,7 @@ Ver [vision](../vision.md) y [brief](../brand/01-strategic-brief.md): Sage + Car
 | `getMoneyPicture` | Lee derivado A |
 | `getCashflow` | Historial de extractos consolidado en USD (meses + categorías) |
 | `listDebts / listSubscriptions / listIncome / listGoals / listReceivables` | Lee A |
+| `listAccounts` | Cuentas → instrumentos con saldo declarado (liquidez por banco/divisa) |
 | `upsert*` (create/update entidades) | Escribe A tras confirmación del usuario |
 | `setAssumption` | Escribe B; declara al usuario |
 | `createRecommendation` | Persiste insight |
@@ -32,7 +37,7 @@ El LLM no inventa saldos: solo opera vía tools sobre estado local.
 2. Asume y declara — valores razonables + "corrígeme".
 3. Prioriza — orden de ataque, no dump de datos.
 4. Explicable — toda recomendación tiene `rationale` en simple.
-5. Multi-divisa — COP + original + tasa + fecha.
+5. Multi-divisa — COP + original + tasa + fecha. Saldos de cuenta (`set_instrument_balance`) en la moneda nativa del instrumento; nunca el equivalente COP como `balanceMinor` MXN/USD.
 6. Límites — no asesoría tributaria/legal/inversión en valores; deriva a profesional.
 
 ## UX del chat

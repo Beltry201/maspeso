@@ -24,8 +24,8 @@ Un destino concreto en lenguaje natural: "México en junio con 8M COP", "fondo d
 
 ## UX
 
-- Una meta hero; resto en lista.
-- CTA: "Aportar" / "Ajustar plan con el agente".
+- La Foto lista **todas** las metas activas, compactas (progreso + plan); click lleva a Metas.
+- Metas es el sitio de trabajo profundo: "Aportar" / "Ajustar plan con el agente" viven ahí.
 
 ## Decisiones cerradas
 
@@ -38,7 +38,7 @@ Un destino concreto en lenguaje natural: "México en junio con 8M COP", "fondo d
 - Plan = `plan_monthly_minor` en `goal` (migración `004`); se escribe solo al Aplicar `set_goal_plan`.
 - Mutaciones: `create_goal` / `update_goal` / `set_goal_plan` / `add_contribution` / `set_goal_status`; resolución por id o título.
 - Aportar desde la foto escribe `goal_contribution` directo (sin LLM); al llegar al target la meta pasa a `completed`.
-- Hero en foto: meta activa con deadline más cercana (sin deadline: la más reciente). Vista **Metas** lista todas las activas con Aportar / Ajustar plan cada una.
+- La Foto lista **todas** las activas (orden: deadline más cercana primero; sin deadline al final, más recientes primero). Vista **Metas** las trabaja a fondo con Aportar / Ajustar plan cada una. Los deadlines aparecen como hitos en el calendario anual de la Foto.
 - Multi-meta: `create_goal` siempre crea; `update_goal` no se resuelve por hint del chat (evita pisar una meta al pedir otra).
 - Re-plan: sin job en background; el agente recalcula cuando lo libre cambia o el usuario pide ajustar; la suma de planes debe caber en lo libre.
 

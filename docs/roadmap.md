@@ -110,6 +110,8 @@ Estado vivo. Ninguna fase avanza sin cerrar la anterior por escrito.
 Uso real y pulido: agente con cashflow + metas + multi-divisa. Sin fase numerada obligatoria.
 
 - **Hecho:** shell navegable post–Fase 4 — rail Foto · Movimiento · Metas + agente dockeado (reflow, sin overlay en desktop). Ver [`docs/ux/principles.md`](ux/principles.md).
+- **Decidido:** amarres contra el benchmark del Excel de presupuesto — plan vs real mensual, fecha "libre de deudas", cierre de mes. Ver [ADR 004](decisions/004-excel-como-ancla.md).
+- **Hecho:** amarre 2 — fecha "libre de deudas" derivada (`src/lib/debt-free.ts`): línea en la Foto bajo el orden de pago + tool `getDebtFreeProjection`. Si falta cuota/tasa, la línea pide lo que falta.
 
 ## Diferido indefinidamente
 

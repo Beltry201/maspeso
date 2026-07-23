@@ -8,8 +8,9 @@ Monedas extranjeras de primera clase; **consolidación siempre en COP** con mont
 
 ## Modelo mental
 
-- `Profile.baseCurrency = COP` (fijo v1).
+- `Profile.baseCurrency` seleccionable: COP | USD | MXN (default COP).
 - Toda entidad monetaria lleva `currency`.
+- La foto (MoneyPicture / obligaciones / liquidez) consolida en **moneda base**.
 - `ExchangeRate { pair, rate, asOf, source }` — pairs relevantes: USDCOP, MXNCOP (y cruzados si hace falta vía COP).
 
 ## Captura mínima
@@ -32,7 +33,7 @@ Monedas extranjeras de primera clase; **consolidación siempre en COP** con mont
 ## Decisiones de implementación (percepción del agente)
 
 - Fuente `reference` resuelta: tool `getExchangeRates` consulta **TRM oficial USD/COP** (Superfinanciera vía datos.gov.co, sin key) + USD/MXN de referencia (open.er-api.com); MXN/COP se cruza. Upsert en `exchange_rate` con `asOf` + `source`.
-- La foto (MoneyPicture / obligaciones) consolida en **COP**; el cashflow de extractos (gráficas + `getCashflow`) consolida en **USD** para comparar bancos/divisas en un solo eje.
+- La foto (MoneyPicture / obligaciones) consolida en **moneda base** (`Profile.baseCurrency`); el cashflow de extractos (gráficas + `getCashflow`) consolida en **USD** para comparar bancos/divisas en un solo eje.
 - La foto usa las tasas guardadas del ledger (fallback a defaults si nunca se consultó).
 - El agente cita siempre tasa + fecha + fuente al convertir.
 
@@ -40,6 +41,7 @@ Monedas extranjeras de primera clase; **consolidación siempre en COP** con mont
 
 - Mutaciones `update_income` / `create_debt` / `create_subscription` / `create_goal` (y sus updates) aceptan `currency` COP|USD|MXN.
 - Unidades: COP = pesos enteros; USD/MXN = centavos. El agente debe llamar `getExchangeRates` y citar TRM + equivalente COP al proponer.
+- `set_instrument_balance`: el saldo se guarda en la moneda de la cuenta (`bank_account.currency`). Si el agente manda otra `currency` (p. ej. COP), `canonicalizeMutation` convierte con las tasas del ledger. En cuentas FX, `currency` es obligatoria — evita el bug de guardar el equivalente COP como centavos MXN/USD (15139 COP → $151,39 MXN).
 
 ## Aún abiertos
 

@@ -15,7 +15,7 @@ Acelerar captura con archivos del usuario (Excel, CSV, pantallazo, factura). **N
 | `import_batch` | Un extracto de un mes ligado al instrumento | `2025-07.xlsx` → `period_month` |
 | `ledger_entry` | Movimiento categorizado (`in`/`out`), FK a instrumento y opcional a `subscription` | — |
 
-Al crear cuenta se crean **Débito y Crédito automáticamente**; el usuario archiva el que no use. `cashOnHand` de Profile se mantiene: las cuentas anclan imports, no reemplazan runway.
+Al crear cuenta se crean **Débito y Crédito automáticamente**; el usuario archiva el que no use. Desde la migración 009, `instrument.balance_minor` guarda el **saldo declarado** (nullable = desconocido): los instrumentos debit/wallet con saldo **alimentan la liquidez y el runway** de la Foto. `cashOnHand` de Profile queda como efectivo **fuera de banco** (residual). Ver [money-picture](money-picture.md).
 
 ## UX (modal, no chat)
 
