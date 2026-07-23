@@ -1,17 +1,30 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { AgentPanel } from "@/components/agent-panel";
 import { AppRail, type AppView } from "@/components/app-rail";
 import { AppShell } from "@/components/app-shell";
-import { ConnectionsPanel } from "@/components/connections-panel";
+import {
+  SettingsPanel,
+  type SettingsSection,
+} from "@/components/settings-panel";
 import { FotoView } from "@/components/foto-view";
 import { ImportModal } from "@/components/import-modal";
 import { ManualEntryModal } from "@/components/manual-entry-modal";
+import { IngresosView } from "@/components/ingresos-view";
 import { MetasView } from "@/components/metas-view";
 import { MovimientoView } from "@/components/movimiento-view";
 import { ObligacionesView } from "@/components/obligaciones-view";
+import { BaseCurrencySelect } from "@/components/base-currency-select";
 import { ShortcutsHint } from "@/components/shortcuts-hint";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useAppShortcuts } from "@/hooks/use-app-shortcuts";
+import {
+  flushOnAppClose,
+  startAnalyticsLifecycle,
+  startClickCapture,
+  stopClickCapture,
+  track,
+} from "@/lib/analytics";
 import { checkDbHealth, NotInTauriError } from "@/lib/db";
 import {
   loadCashflowSnapshot,
@@ -22,10 +35,18 @@ import {
   clearObligationSatisfied,
   loadLedgerSnapshot,
   markObligationSatisfied,
+  updateBaseCurrency,
 } from "@/lib/ledger";
 import { formatMoney } from "@/lib/money";
 import { computeMoneyPicture } from "@/lib/money-picture";
-import type { Debt, HeroGoal, MoneyPicture, Subscription } from "@/lib/types";
+import type {
+  Debt,
+  HeroGoal,
+  IncomeStream,
+  MoneyPicture,
+  Subscription,
+} from "@/lib/types";
+import { isTauri } from "@tauri-apps/api/core";
 
 type LoadState =
   | { status: "loading" }
@@ -35,6 +56,7 @@ type LoadState =
       cashflow: CashflowSnapshot;
       debts: Debt[];
       subscriptions: Subscription[];
+      incomes: IncomeStream[];
     }
   | { status: "error"; message: string; kind?: "browser" | "db" };
 
@@ -43,6 +65,7 @@ const VIEW_TITLES: Record<AppView, string> = {
   movimiento: "Movimiento",
   metas: "Metas",
   obligaciones: "Obligaciones",
+  ingresos: "Ingresos",
 };
 
 /** ≥1024px: agente dockeado (reflow); debajo: Sheet. */
@@ -66,7 +89,9 @@ export default function App() {
   const [agentSeed, setAgentSeed] = useState<string | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   const [manualEntryOpen, setManualEntryOpen] = useState(false);
-  const [connectionsOpen, setConnectionsOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsSection, setSettingsSection] =
+    useState<SettingsSection>("general");
   const [connectionsEpoch, setConnectionsEpoch] = useState(0);
   const isDesktop = useIsDesktop();
 
@@ -83,6 +108,7 @@ export default function App() {
       cashflow,
       debts: snap.debts,
       subscriptions: snap.subscriptions,
+      incomes: snap.incomes,
     });
   }, []);
 
@@ -90,6 +116,12 @@ export default function App() {
     let cancelled = false;
 
     refresh()
+      .then(async () => {
+        if (cancelled) return;
+        await startAnalyticsLifecycle();
+        startClickCapture();
+        void track("nav.view", { view: "foto", source: "boot" });
+      })
       .catch((err: unknown) => {
         if (cancelled) return;
         const kind = err instanceof NotInTauriError ? "browser" : "db";
@@ -105,44 +137,141 @@ export default function App() {
     };
   }, [refresh]);
 
+  const closingRef = useRef(false);
+  useEffect(() => {
+    const onUnload = () => {
+      if (closingRef.current) return;
+      closingRef.current = true;
+      void flushOnAppClose();
+    };
+    window.addEventListener("pagehide", onUnload);
+    window.addEventListener("beforeunload", onUnload);
+
+    let unlisten: (() => void) | undefined;
+    if (isTauri()) {
+      void getCurrentWindow()
+        .onCloseRequested(async (event) => {
+          if (closingRef.current) return;
+          closingRef.current = true;
+          event.preventDefault();
+          try {
+            await flushOnAppClose();
+          } finally {
+            stopClickCapture();
+            await getCurrentWindow().destroy();
+          }
+        })
+        .then((fn) => {
+          unlisten = fn;
+        });
+    }
+
+    return () => {
+      window.removeEventListener("pagehide", onUnload);
+      window.removeEventListener("beforeunload", onUnload);
+      unlisten?.();
+      stopClickCapture();
+    };
+  }, []);
+
   const picture = state.status === "ready" ? state.picture : null;
   const cashflow = state.status === "ready" ? state.cashflow : null;
   const debts = state.status === "ready" ? state.debts : [];
   const subscriptions =
     state.status === "ready" ? state.subscriptions : [];
+  const incomes = state.status === "ready" ? state.incomes : [];
+
+  const navigate = useCallback((next: AppView) => {
+    setView(next);
+    void track("nav.view", { view: next });
+  }, []);
+
+  const setAgentOpenTracked = useCallback((open: boolean) => {
+    setAgentOpen((prev) => {
+      if (prev !== open) {
+        void track(open ? "overlay.open" : "overlay.close", {
+          overlay: "agent",
+        });
+      }
+      return open;
+    });
+  }, []);
 
   function openAgentWith(seed: string) {
     setAgentSeed(seed);
-    setAgentOpen(true);
+    setAgentOpenTracked(true);
   }
 
   const toggleAgent = useCallback(() => {
-    setAgentOpen((v) => !v);
+    setAgentOpenTracked(!agentOpen);
+  }, [agentOpen, setAgentOpenTracked]);
+
+  const setImportOpenTracked = useCallback((open: boolean) => {
+    setImportOpen((prev) => {
+      if (prev !== open) {
+        void track(open ? "overlay.open" : "overlay.close", {
+          overlay: "import",
+        });
+      }
+      return open;
+    });
   }, []);
 
-  const openImport = useCallback(() => setImportOpen(true), []);
-  const openManualEntry = useCallback(() => setManualEntryOpen(true), []);
-  const openConnections = useCallback(() => setConnectionsOpen(true), []);
+  const setManualEntryOpenTracked = useCallback((open: boolean) => {
+    setManualEntryOpen((prev) => {
+      if (prev !== open) {
+        void track(open ? "overlay.open" : "overlay.close", {
+          overlay: "manual",
+        });
+      }
+      return open;
+    });
+  }, []);
+
+  const setSettingsOpenTracked = useCallback((open: boolean) => {
+    setSettingsOpen((prev) => {
+      if (prev !== open) {
+        void track(open ? "overlay.open" : "overlay.close", {
+          overlay: "settings",
+        });
+      }
+      return open;
+    });
+  }, []);
+
+  const openImport = useCallback(() => setImportOpenTracked(true), [setImportOpenTracked]);
+  const openManualEntry = useCallback(
+    () => setManualEntryOpenTracked(true),
+    [setManualEntryOpenTracked],
+  );
+  const openSettings = useCallback(
+    (section: SettingsSection = "general") => {
+      setSettingsSection(section);
+      setSettingsOpenTracked(true);
+    },
+    [setSettingsOpenTracked],
+  );
 
   useAppShortcuts({
     onToggleAgent: toggleAgent,
-    onNavigate: setView,
+    onNavigate: navigate,
     onImport: openImport,
     onManualEntry: openManualEntry,
-    onConnections: openConnections,
-    blocked: importOpen || manualEntryOpen || connectionsOpen,
+    onSettings: () => openSettings("general"),
+    blocked: importOpen || manualEntryOpen || settingsOpen,
   });
 
   return (
     <AppShell
+      wide={view === "foto"}
       rail={
         <AppRail
           active={view}
-          onNavigate={setView}
+          onNavigate={navigate}
           agentOpen={agentOpen}
           onToggleAgent={toggleAgent}
           onImport={openImport}
-          onOpenConnections={openConnections}
+          onOpenSettings={() => openSettings("general")}
         />
       }
       agent={
@@ -151,22 +280,33 @@ export default function App() {
           activeView={view}
           hasHeroGoal={!!picture?.heroGoal}
           open={agentOpen}
-          onOpenChange={setAgentOpen}
+          onOpenChange={setAgentOpenTracked}
           onLedgerChanged={() => {
             void refresh().catch(() => undefined);
           }}
           hasData={picture?.hasAnyData ?? false}
-          onOpenConnections={() => setConnectionsOpen(true)}
+          onOpenSettings={() => openSettings("connections")}
           connectionsEpoch={connectionsEpoch}
           seed={agentSeed}
           onSeedConsumed={() => setAgentSeed(null)}
         />
       }
     >
-      <header className="mb-12">
+      <header className="mb-12 flex items-start justify-between gap-4">
         <p className="font-display text-2xl font-semibold tracking-tight text-foreground">
           {VIEW_TITLES[view]}
         </p>
+        {state.status === "ready" && picture && (
+          <BaseCurrencySelect
+            value={picture.baseCurrency}
+            onChange={(currency) => {
+              void (async () => {
+                await updateBaseCurrency(currency);
+                await refresh();
+              })().catch(() => undefined);
+            }}
+          />
+        )}
       </header>
 
       {state.status === "loading" && <MoneyPictureSkeleton />}
@@ -178,18 +318,25 @@ export default function App() {
           {view === "foto" && (
             <FotoView
               picture={picture}
-              onTalk={() => setAgentOpen(true)}
-              onRegisterLiquidity={() => openAgentWith("edit_cash")}
-              onGoToGoals={() => setView("metas")}
-              onGoToObligaciones={() => setView("obligaciones")}
+              cashflow={cashflow}
+              debts={debts}
+              subscriptions={subscriptions}
+              onTalk={() => setAgentOpenTracked(true)}
+              onSeed={openAgentWith}
+              onImport={openImport}
+              onManualEntry={openManualEntry}
+              onGoToGoals={() => navigate("metas")}
+              onGoToObligaciones={() => navigate("obligaciones")}
+              onGoToIngresos={() => navigate("ingresos")}
+              onGoToLiquidez={openImport}
             />
           )}
           {view === "movimiento" && (
             <MovimientoView
               cashflow={cashflow}
-              onImport={() => setImportOpen(true)}
-              onOpenAccounts={() => setImportOpen(true)}
-              onManualEntry={() => setManualEntryOpen(true)}
+              onImport={openImport}
+              onOpenAccounts={openImport}
+              onManualEntry={openManualEntry}
               onSortOther={() =>
                 openAgentWith(
                   "Mira mis egresos con getCashflow: la categoría “Otro” concentra buena parte del gasto de mis extractos. Ayúdame a entender qué puede estar ahí y cómo ordenarlo en categorías más útiles.",
@@ -202,6 +349,7 @@ export default function App() {
               goals={picture.activeGoals}
               onContribute={async (goalId, amountMinor) => {
                 await addContribution({ goalId, amountMinor });
+                void track("feature.goal_contribute", { outcome: "success" });
                 await refresh();
               }}
               onAdjustPlan={(goal: HeroGoal) =>
@@ -218,10 +366,12 @@ export default function App() {
               subscriptions={subscriptions}
               onMarkSatisfied={async (kind, id) => {
                 await markObligationSatisfied(kind, id);
+                void track("feature.obligation_satisfied", { kind });
                 await refresh();
               }}
               onClearSatisfied={async (kind, id) => {
                 await clearObligationSatisfied(kind, id);
+                void track("feature.obligation_unsatisfied", { kind });
                 await refresh();
               }}
               onChanged={() => {
@@ -234,37 +384,57 @@ export default function App() {
               }
             />
           )}
+          {view === "ingresos" && (
+            <IngresosView
+              incomes={incomes}
+              obligationsMonthCop={picture.obligationsMonthCop}
+              baseCurrency={picture.baseCurrency}
+              onChanged={() => {
+                void refresh().catch(() => undefined);
+              }}
+              onTalk={() =>
+                openAgentWith(
+                  "Quiero registrar o ajustar mis ingresos (salario, proyectos, rentas). Pregúntame lo mínimo.",
+                )
+              }
+              onGoToObligaciones={() => navigate("obligaciones")}
+            />
+          )}
         </>
       )}
 
       <ImportModal
         open={importOpen}
-        onOpenChange={setImportOpen}
+        onOpenChange={setImportOpenTracked}
         onConfirmed={() => {
+          void track("feature.import", { outcome: "success" });
           void refresh().catch(() => undefined);
         }}
-        onOpenConnections={() => setConnectionsOpen(true)}
+        onAccountsChanged={() => {
+          void refresh().catch(() => undefined);
+        }}
+        onOpenSettings={(section) =>
+          openSettings(section ?? "connections")
+        }
       />
 
       <ManualEntryModal
         open={manualEntryOpen}
-        onOpenChange={setManualEntryOpen}
+        onOpenChange={setManualEntryOpenTracked}
         onSaved={() => {
+          void track("feature.manual_entry", { outcome: "success" });
           void refresh().catch(() => undefined);
         }}
       />
 
-      <ConnectionsPanel
-        open={connectionsOpen}
-        onOpenChange={setConnectionsOpen}
+      <SettingsPanel
+        open={settingsOpen}
+        onOpenChange={setSettingsOpenTracked}
+        initialSection={settingsSection}
         onSaved={() => setConnectionsEpoch((n) => n + 1)}
       />
 
-      {view === "foto" && state.status === "ready" && (
-        <div className="pointer-events-none fixed bottom-4 left-[4.25rem] z-10 max-w-[10.5rem]">
-          <ShortcutsHint />
-        </div>
-      )}
+      {state.status === "ready" && <ShortcutsHint />}
     </AppShell>
   );
 }

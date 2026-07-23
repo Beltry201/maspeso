@@ -1,7 +1,7 @@
 import {
-  Cable,
   ChartColumn,
   MessageCircle,
+  Settings,
   Target,
   Upload,
   Wallet,
@@ -11,7 +11,12 @@ import { Separator } from "@/components/ui/separator";
 import { formatShortcut } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
 
-export type AppView = "foto" | "movimiento" | "metas" | "obligaciones";
+export type AppView =
+  | "foto"
+  | "movimiento"
+  | "metas"
+  | "obligaciones"
+  | "ingresos";
 
 const NAV_ITEMS: {
   view: AppView;
@@ -30,7 +35,7 @@ type Props = {
   agentOpen: boolean;
   onToggleAgent: () => void;
   onImport: () => void;
-  onOpenConnections: () => void;
+  onOpenSettings: () => void;
 };
 
 export function AppRail({
@@ -39,7 +44,7 @@ export function AppRail({
   agentOpen,
   onToggleAgent,
   onImport,
-  onOpenConnections,
+  onOpenSettings,
 }: Props) {
   return (
     <nav
@@ -59,6 +64,7 @@ export function AppRail({
           key={view}
           label={`${label} (${formatShortcut(shortcut)})`}
           active={active === view}
+          analyticsId={`rail.${view}`}
           onClick={() => onNavigate(view)}
         >
           <Icon className="size-4.5" aria-hidden />
@@ -74,6 +80,7 @@ export function AppRail({
             : `Hablar con el agente (${formatShortcut("b")})`
         }
         active={agentOpen}
+        analyticsId="rail.agent"
         onClick={onToggleAgent}
       >
         <MessageCircle className="size-4.5" aria-hidden />
@@ -82,15 +89,17 @@ export function AppRail({
       <div className="mt-auto flex flex-col items-center gap-1">
         <RailButton
           label={`Traer extracto (${formatShortcut("i")})`}
+          analyticsId="rail.import"
           onClick={onImport}
         >
           <Upload className="size-4.5" aria-hidden />
         </RailButton>
         <RailButton
-          label={`Conexiones (${formatShortcut(",")})`}
-          onClick={onOpenConnections}
+          label={`Ajustes (${formatShortcut(",")})`}
+          analyticsId="rail.settings"
+          onClick={onOpenSettings}
         >
-          <Cable className="size-4.5" aria-hidden />
+          <Settings className="size-4.5" aria-hidden />
         </RailButton>
       </div>
     </nav>
@@ -100,11 +109,13 @@ export function AppRail({
 function RailButton({
   label,
   active = false,
+  analyticsId,
   onClick,
   children,
 }: {
   label: string;
   active?: boolean;
+  analyticsId?: string;
   onClick: () => void;
   children: React.ReactNode;
 }) {
@@ -114,6 +125,8 @@ function RailButton({
       title={label}
       aria-label={label}
       aria-pressed={active}
+      data-analytics={analyticsId}
+      data-analytics-surface="rail"
       onClick={onClick}
       className={cn(
         "flex size-10 items-center justify-center rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",

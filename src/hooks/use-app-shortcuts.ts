@@ -7,19 +7,19 @@ type Handlers = {
   onNavigate: (view: AppView) => void;
   onImport: () => void;
   onManualEntry: () => void;
-  onConnections: () => void;
+  onSettings: () => void;
   /** Si true, no dispara (p.ej. modal de app abierto). */
   blocked?: boolean;
 };
 
-/** Atajos globales: ⌘B agente, ⌘1–4 vistas, ⌘I extracto, ⌘N registrar, ⌘, conexiones. */
+/** Atajos globales: ⌘B agente, ⌘1–5 vistas, ⌘I extracto, ⌘N registrar, ⌘, ajustes. */
 export function useAppShortcuts(handlers: Handlers) {
   const {
     onToggleAgent,
     onNavigate,
     onImport,
     onManualEntry,
-    onConnections,
+    onSettings,
     blocked = false,
   } = handlers;
 
@@ -57,6 +57,10 @@ export function useAppShortcuts(handlers: Handlers) {
           e.preventDefault();
           onNavigate("obligaciones");
           break;
+        case "5":
+          e.preventDefault();
+          onNavigate("ingresos");
+          break;
         case "i":
           e.preventDefault();
           onImport();
@@ -67,7 +71,7 @@ export function useAppShortcuts(handlers: Handlers) {
           break;
         case ",":
           e.preventDefault();
-          onConnections();
+          onSettings();
           break;
         default:
           break;
@@ -81,7 +85,7 @@ export function useAppShortcuts(handlers: Handlers) {
     onNavigate,
     onImport,
     onManualEntry,
-    onConnections,
+    onSettings,
     blocked,
   ]);
 }

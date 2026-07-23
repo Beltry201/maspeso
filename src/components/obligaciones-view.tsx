@@ -3,7 +3,6 @@ import {
   Check,
   Pencil,
   Plus,
-  RotateCcw,
   Trash2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -33,6 +32,7 @@ import {
   updateDebt,
   updateSubscription,
 } from "@/lib/ledger";
+import { track } from "@/lib/analytics";
 import { formatMoney, monthlyFromCycle } from "@/lib/money";
 import { parseAmountToMinor } from "@/lib/parse-amount";
 import type {
@@ -211,6 +211,27 @@ export function ObligacionesView({
                           <span className="tabular">
                             {formatMoney(d.balanceMinor, d.currency)}
                           </span>
+                          {d.originalBalanceMinor != null &&
+                            d.originalBalanceMinor !== d.balanceMinor && (
+                              <>
+                                {" · de "}
+                                <span className="tabular">
+                                  {formatMoney(
+                                    d.originalBalanceMinor,
+                                    d.currency,
+                                  )}
+                                </span>
+                              </>
+                            )}
+                          {d.paymentsCount > 0 && (
+                            <>
+                              {" · "}
+                              {d.paymentsCount}{" "}
+                              {d.paymentsCount === 1
+                                ? "cuota pagada"
+                                : "cuotas pagadas"}
+                            </>
+                          )}
                         </p>
                       </div>
                       <div className="flex flex-wrap items-center gap-1.5">
@@ -364,6 +385,12 @@ export function ObligacionesView({
           }}
           onSaved={() => {
             setEditor(null);
+            void track(
+              editor.mode === "create"
+                ? "feature.obligation_create"
+                : "feature.obligation_update",
+              { kind: "debt" },
+            );
             onChanged();
           }}
         />
@@ -380,6 +407,12 @@ export function ObligacionesView({
           }}
           onSaved={() => {
             setEditor(null);
+            void track(
+              editor.mode === "create"
+                ? "feature.obligation_create"
+                : "feature.obligation_update",
+              { kind: "subscription" },
+            );
             onChanged();
           }}
         />
@@ -397,6 +430,9 @@ export function ObligacionesView({
           } else {
             await deactivateSubscription(confirmDelete.id);
           }
+          void track("feature.obligation_delete", {
+            kind: confirmDelete.kind,
+          });
           setConfirmDelete(null);
           onChanged();
         }}
@@ -444,25 +480,38 @@ function SatisfyButton({
   onMark: () => Promise<void>;
   onClear: () => Promise<void>;
 }) {
+  if (done) {
+    return (
+      <div className="flex items-center gap-1">
+        <span className="inline-flex h-8 items-center gap-1.5 rounded-full border border-primary/25 bg-primary/10 px-2.5 text-xs font-medium text-primary">
+          <Check className="size-3.5" aria-hidden />
+          Pagada
+        </span>
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          className="h-8 shrink-0 px-2 text-xs text-muted-foreground hover:text-foreground"
+          onClick={() => void onClear()}
+          aria-label="Marcar como pendiente"
+          title="Marcar como pendiente"
+        >
+          Pendiente
+        </Button>
+      </div>
+    );
+  }
+
   return (
     <Button
       type="button"
       size="sm"
-      variant={done ? "ghost" : "outline"}
+      variant="outline"
       className="h-8 shrink-0 gap-1.5 px-2.5 text-xs"
-      onClick={() => void (done ? onClear() : onMark())}
+      onClick={() => void onMark()}
     >
-      {done ? (
-        <>
-          <RotateCcw className="size-3.5" aria-hidden />
-          Deshacer
-        </>
-      ) : (
-        <>
-          <Check className="size-3.5" aria-hidden />
-          Pagado
-        </>
-      )}
+      <Check className="size-3.5" aria-hidden />
+      Marcar pagada
     </Button>
   );
 }
@@ -483,6 +532,13 @@ function DebtEditorDialog({
   const [currency, setCurrency] = useState<Currency>(debt?.currency ?? "COP");
   const [balanceRaw, setBalanceRaw] = useState(
     debt ? minorToInput(debt.balanceMinor, debt.currency) : "",
+  );
+  const [originalRaw, setOriginalRaw] = useState(
+    debt?.originalBalanceMinor != null
+      ? minorToInput(debt.originalBalanceMinor, debt.currency)
+      : debt
+        ? minorToInput(debt.balanceMinor, debt.currency)
+        : "",
   );
   const [paymentRaw, setPaymentRaw] = useState(
     debt?.minPaymentMinor != null
@@ -506,6 +562,15 @@ function DebtEditorDialog({
     if (balanceMinor == null || balanceMinor <= 0) {
       setError("Ese saldo no me cuadró. Prueba algo como 2.500.000");
       return;
+    }
+    let originalBalanceMinor: number | null = balanceMinor;
+    if (originalRaw.trim()) {
+      const o = parseAmountToMinor(originalRaw, currency);
+      if (o == null || o <= 0) {
+        setError("El saldo original no me cuadró.");
+        return;
+      }
+      originalBalanceMinor = o;
     }
     let minPaymentMinor: number | null = null;
     if (paymentRaw.trim()) {
@@ -537,6 +602,7 @@ function DebtEditorDialog({
           currency,
           minPaymentMinor,
           dueDay,
+          originalBalanceMinor,
         });
       } else if (debt) {
         await updateDebt(debt.id, {
@@ -546,6 +612,7 @@ function DebtEditorDialog({
           currency,
           minPaymentMinor,
           dueDay,
+          originalBalanceMinor,
         });
       }
       onSaved();
@@ -615,11 +682,20 @@ function DebtEditorDialog({
               </Select>
             </Field>
           </div>
-          <Field label="Saldo">
+          <Field label="Saldo actual">
             <Input
               value={balanceRaw}
               onChange={(e) => setBalanceRaw(e.target.value)}
               placeholder="Ej. 2.500.000"
+              disabled={saving}
+              className="tabular"
+            />
+          </Field>
+          <Field label="Saldo original (al abrir)">
+            <Input
+              value={originalRaw}
+              onChange={(e) => setOriginalRaw(e.target.value)}
+              placeholder="Igual al actual si es nueva"
               disabled={saving}
               className="tabular"
             />

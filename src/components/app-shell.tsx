@@ -4,11 +4,13 @@ type Props = {
   rail: ReactNode;
   /** Panel del agente dockeado (solo desktop, cuando está abierto). */
   agent?: ReactNode;
+  /** Canvas ancho (Foto: composición de bloques); estrecho para vistas de lectura. */
+  wide?: boolean;
   children: ReactNode;
 };
 
 /** Shell desktop: rail | canvas | agente. El agente reflowea, no tapa. */
-export function AppShell({ rail, agent, children }: Props) {
+export function AppShell({ rail, agent, wide, children }: Props) {
   return (
     <div className="relative flex h-dvh overflow-hidden bg-background">
       <div
@@ -17,7 +19,11 @@ export function AppShell({ rail, agent, children }: Props) {
       />
       {rail}
       <main className="relative min-w-0 flex-1 overflow-y-auto">
-        <div className="mx-auto flex min-h-full w-full max-w-2xl flex-col px-8 py-10">
+        <div
+          className={`mx-auto flex min-h-full w-full flex-col px-8 py-10 ${
+            wide ? "max-w-6xl" : "max-w-2xl"
+          }`}
+        >
           {children}
         </div>
       </main>

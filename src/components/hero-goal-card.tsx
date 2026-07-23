@@ -82,7 +82,7 @@ export function HeroGoalCard({
       <p className="mt-2 text-xs text-muted-foreground">
         {pct}% ahorrado
         {goal.planMonthlyMinor != null &&
-          ` · plan: ${formatMoney(goal.planMonthlyMinor, "COP")}/mes`}
+          ` · plan: ${formatMoney(goal.planMonthlyMinor, goal.currency)}/mes`}
         {goal.deadline && ` · para ${deadlineLabel(goal.deadline)}`}
       </p>
 

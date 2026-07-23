@@ -16,9 +16,10 @@ export const APP_SHORTCUTS: AppShortcut[] = [
   { key: "2", label: "Movimiento", withMod: true },
   { key: "3", label: "Metas", withMod: true },
   { key: "4", label: "Obligaciones", withMod: true },
+  { key: "5", label: "Ingresos", withMod: true },
   { key: "i", label: "Traer extracto", withMod: true },
   { key: "n", label: "Registrar movimiento", withMod: true },
-  { key: ",", label: "Conexiones", withMod: true },
+  { key: ",", label: "Ajustes", withMod: true },
 ];
 
 export function isMacPlatform(): boolean {

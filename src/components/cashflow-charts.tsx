@@ -40,6 +40,33 @@ function formatUsdCompact(cents: number): string {
   return formatMoney(cents, "USD");
 }
 
+/** Compacto para ticks del eje Y (sin prefijo; el bloque ya dice “en USD”). */
+function formatUsdAxis(cents: number): string {
+  const dollars = cents / 100;
+  const abs = Math.abs(dollars);
+  if (abs >= 1000) {
+    const k = abs / 1000;
+    const rounded = k >= 10 ? Math.round(k) : Math.round(k * 10) / 10;
+    return `${rounded}k`;
+  }
+  return `${Math.round(abs)}`;
+}
+
+/** Ticks “bonitos” desde 0 hasta un techo ≥ max. */
+function niceAxisTicks(max: number, target = 4): number[] {
+  const span = Math.max(max, 1);
+  const raw = span / Math.max(target - 1, 1);
+  const mag = 10 ** Math.floor(Math.log10(raw));
+  const step =
+    [1, 2, 2.5, 5, 10].map((m) => m * mag).find((n) => n >= raw) ?? raw;
+  const hi = Math.ceil(max / step) * step;
+  const ticks: number[] = [];
+  for (let v = 0; v <= hi + step * 0.001; v += step) {
+    ticks.push(Math.round(v));
+  }
+  return ticks;
+}
+
 /** Top visibles; la cola se agrupa en "Resto". */
 const MAX_CATEGORIES = 6;
 
@@ -81,6 +108,8 @@ export function CashflowCharts({
     ...months.flatMap((m) => [m.incomeUsdCents, m.expenseUsdCents]),
     1,
   );
+  const yTicks = niceAxisTicks(maxBar);
+  const yMax = Math.max(yTicks[yTicks.length - 1] ?? maxBar, maxBar);
   const { totals, expenseCategories, rates, currenciesPresent } = cashflow;
   const currencies =
     currenciesPresent.length > 0 ? currenciesPresent : (["COP"] as Currency[]);
@@ -109,38 +138,73 @@ export function CashflowCharts({
         </div>
         <p className="mb-4 text-xs text-muted-foreground">{rateHint}</p>
 
-        <div className="flex items-end gap-1.5 sm:gap-2">
-          {months.map((m, i) => {
-            const nearEnd = i >= months.length - 2;
-            return (
-              <div
-                key={m.periodMonth}
-                className="group relative flex min-w-0 flex-1 flex-col items-center gap-1.5"
+        <div className="flex gap-2">
+          {/* Eje Y */}
+          <div className="relative h-28 w-9 shrink-0" aria-hidden>
+            {yTicks.map((tick) => (
+              <span
+                key={tick}
+                className="absolute right-0 -translate-y-1/2 text-right text-[9px] tabular-nums text-muted-foreground/65"
+                style={{ top: `${(1 - tick / yMax) * 100}%` }}
               >
-                <div className="flex h-28 w-full items-end justify-center gap-0.5">
-                  <StackedBar
-                    totalUsdCents={m.incomeUsdCents}
-                    byCurrency={m.incomeByCurrency}
-                    maxBar={maxBar}
-                    tones={INCOME_TONE}
-                    kind="income"
-                  />
-                  <StackedBar
-                    totalUsdCents={m.expenseUsdCents}
-                    byCurrency={m.expenseByCurrency}
-                    maxBar={maxBar}
-                    tones={EXPENSE_TONE}
-                    kind="expense"
-                  />
-                </div>
-                <span className="truncate text-[10px] capitalize text-muted-foreground">
-                  {monthLabel(m.periodMonth)}
-                </span>
+                {formatUsdAxis(tick)}
+              </span>
+            ))}
+          </div>
 
-                <MonthTooltip month={m} nearEnd={nearEnd} first={i === 0} />
-              </div>
-            );
-          })}
+          <div className="relative min-w-0 flex-1">
+            {/* Guías horizontales */}
+            <div
+              className="pointer-events-none absolute inset-x-0 top-0 h-28"
+              aria-hidden
+            >
+              {yTicks.map((tick) => (
+                <div
+                  key={tick}
+                  className="absolute inset-x-0 border-t border-border/60"
+                  style={{
+                    top: `${(1 - tick / yMax) * 100}%`,
+                    borderStyle: tick === 0 ? "solid" : "dashed",
+                    opacity: tick === 0 ? 1 : 0.7,
+                  }}
+                />
+              ))}
+            </div>
+
+            <div className="relative flex items-end gap-1.5 sm:gap-2">
+              {months.map((m, i) => {
+                const nearEnd = i >= months.length - 2;
+                return (
+                  <div
+                    key={m.periodMonth}
+                    className="group relative flex min-w-0 flex-1 flex-col items-center gap-1.5"
+                  >
+                    <div className="flex h-28 w-full items-end justify-center gap-0.5">
+                      <StackedBar
+                        totalUsdCents={m.incomeUsdCents}
+                        byCurrency={m.incomeByCurrency}
+                        yMax={yMax}
+                        tones={INCOME_TONE}
+                        kind="income"
+                      />
+                      <StackedBar
+                        totalUsdCents={m.expenseUsdCents}
+                        byCurrency={m.expenseByCurrency}
+                        yMax={yMax}
+                        tones={EXPENSE_TONE}
+                        kind="expense"
+                      />
+                    </div>
+                    <span className="truncate text-[10px] capitalize text-muted-foreground">
+                      {monthLabel(m.periodMonth)}
+                    </span>
+
+                    <MonthTooltip month={m} nearEnd={nearEnd} first={i === 0} />
+                  </div>
+                );
+              })}
+            </div>
+          </div>
         </div>
 
         <div className="mt-4 flex flex-col gap-2 text-xs text-muted-foreground">
@@ -207,19 +271,19 @@ export function CashflowCharts({
 function StackedBar({
   totalUsdCents,
   byCurrency,
-  maxBar,
+  yMax,
   tones,
   kind,
 }: {
   totalUsdCents: number;
   byCurrency: CashflowByCurrency;
-  maxBar: number;
+  yMax: number;
   tones: Record<Currency, string>;
   kind: "income" | "expense";
 }) {
-  const height = Math.max(
-    totalUsdCents > 0 ? 4 : 0,
-    (totalUsdCents / maxBar) * 112,
+  const heightPct = Math.max(
+    totalUsdCents > 0 ? 3 : 0,
+    (totalUsdCents / yMax) * 100,
   );
   if (totalUsdCents <= 0) {
     return (
@@ -239,7 +303,7 @@ function StackedBar({
     return (
       <div
         className={`w-[42%] max-w-4 rounded-t-sm ${tones[only]}`}
-        style={{ height }}
+        style={{ height: `${heightPct}%` }}
       />
     );
   }
@@ -247,7 +311,7 @@ function StackedBar({
   return (
     <div
       className="flex w-[42%] max-w-4 flex-col justify-end overflow-hidden rounded-t-sm"
-      style={{ height }}
+      style={{ height: `${heightPct}%` }}
     >
       {/* Apilar desde la base: COP abajo, luego USD, MXN arriba */}
       {[...segments].reverse().map((c, idx) => {

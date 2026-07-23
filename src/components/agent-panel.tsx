@@ -5,13 +5,13 @@ import {
   useRef,
   useState,
 } from "react";
-import { ArrowDown, X } from "lucide-react";
+import { ArrowDown, Loader2, Paperclip, Pencil, X } from "lucide-react";
 import type { AppView } from "@/components/app-rail";
 import { ChatMarkdown } from "@/components/chat-markdown";
 import { ModelPicker } from "@/components/model-picker";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { Textarea } from "@/components/ui/textarea";
 import {
   Sheet,
   SheetContent,
@@ -19,6 +19,7 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
+import { track } from "@/lib/analytics";
 import {
   applyMutation,
   hasUsableLlm,
@@ -29,9 +30,15 @@ import {
   type PendingChange,
   type SelectedModel,
 } from "@/lib/agent";
+import {
+  attachmentFromParsed,
+  type AgentAttachment,
+} from "@/lib/agent/attachments";
 import { getRecommendationsByIds } from "@/lib/agent/recommendations";
+import { parseImportFile } from "@/lib/import";
 import {
   appendMessages,
+  deleteMessages,
   ensureMainConversation,
   loadMessages,
   updateMessageMeta,
@@ -68,6 +75,21 @@ function withoutMenuFillers(messages: ChatMessage[]): ChatMessage[] {
   );
 }
 
+/** Espera antes del stream: el logo respirando (estilo Claude), luego el texto. */
+function ThinkingMark() {
+  return (
+    <div
+      role="status"
+      aria-label="El agente está pensando"
+      className="flex items-center px-0.5 py-1"
+    >
+      <div className="flex size-6 origin-center animate-[thinking_1.4s_ease-in-out_infinite] items-center justify-center rounded-md bg-primary font-display text-[11px] font-semibold text-primary-foreground">
+        M
+      </div>
+    </div>
+  );
+}
+
 function loadDockWidth(): number {
   try {
     const raw = localStorage.getItem(DOCK_WIDTH_KEY);
@@ -90,8 +112,8 @@ type Props = {
   hasHeroGoal: boolean;
   onLedgerChanged: () => void;
   hasData: boolean;
-  onOpenConnections: () => void;
-  /** Sube cuando se guardan keys en Conexiones → refresca el picker. */
+  onOpenSettings: () => void;
+  /** Sube cuando se guardan keys en Ajustes → Conexiones → refresca el picker. */
   connectionsEpoch: number;
   /** Seed desde la UI: valor de MENU_CHIP_VALUES (flujo scripted) o prompt para el LLM. Se consume una vez. */
   seed: string | null;
@@ -141,6 +163,15 @@ const CONTEXT_CHIPS: Record<AppView, Chip[]> = {
     { id: "diagnose", label: "Diagnóstico", value: "diagnose" },
     { id: "debt", label: "Deudas", value: "manage_debt" },
   ],
+  ingresos: [
+    { id: "diagnose", label: "Diagnóstico", value: "diagnose" },
+    {
+      id: "income",
+      label: "Ajustar ingresos",
+      value:
+        "Quiero revisar o sumar ingresos (salario, proyectos, rentas). Usa listIncome y propón create_income o update_income.",
+    },
+  ],
 };
 
 function menuChipsFor(
@@ -170,7 +201,7 @@ export function AgentPanel({
   hasHeroGoal,
   onLedgerChanged,
   hasData,
-  onOpenConnections,
+  onOpenSettings,
   connectionsEpoch,
   seed,
   onSeedConsumed,
@@ -188,6 +219,14 @@ export function AgentPanel({
     null,
   );
   const [streamingId, setStreamingId] = useState<string | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editText, setEditText] = useState("");
+  /** Hover por JS: el :hover de CSS queda pegado en WKWebView tras re-render/scroll. */
+  const [hoveredMsgId, setHoveredMsgId] = useState<string | null>(null);
+  /** Adjuntos ya parseados, listos para el próximo envío. */
+  const [attachments, setAttachments] = useState<AgentAttachment[]>([]);
+  const [attaching, setAttaching] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const [dockWidth, setDockWidth] = useState(loadDockWidth);
   const [resizing, setResizing] = useState(false);
   const [awayFromBottom, setAwayFromBottom] = useState(false);
@@ -281,6 +320,8 @@ export function AgentPanel({
     }
     let cancelled = false;
     setText("");
+    setEditingId(null);
+    setAttachments([]);
     setBooting(true);
     setThreadReady(false);
     nearBottomRef.current = true;
@@ -411,6 +452,7 @@ export function AgentPanel({
           confirmBody = `No pude aplicar el cambio: ${result.error}`;
           nextStatus = "pending";
         } else {
+          void track("agent.confirm", { op: change.action.op });
           confirmBody = result.message;
           onLedgerChanged();
           if (change.recommendationId) {
@@ -426,6 +468,7 @@ export function AgentPanel({
           }
         }
       } else {
+        void track("agent.dismiss", { op: change.action.op });
         confirmBody = "Ok, no apliqué ese cambio.";
         if (change.recommendationId) {
           await setRecommendationStatus(change.recommendationId, "dismissed");
@@ -492,6 +535,7 @@ export function AgentPanel({
     setBusy(true);
     try {
       if (decision === "dismiss") {
+        void track("agent.dismiss", { source: "recommendation" });
         await setRecommendationStatus(recId, "dismissed");
         setRecsById((prev) => ({
           ...prev,
@@ -519,6 +563,10 @@ export function AgentPanel({
           if (conversationId) await appendMessages(conversationId, [fail]);
           return;
         }
+        void track("agent.confirm", {
+          op: mutation.op,
+          source: "recommendation",
+        });
         await setRecommendationStatus(recId, "accepted");
         setRecsById((prev) => ({
           ...prev,
@@ -545,10 +593,48 @@ export function AgentPanel({
     }
   }
 
-  async function runLlm(userText: string) {
+  /** Parsea archivos (PDF/Excel/CSV/foto) y los deja listos para el próximo envío. */
+  async function handleFiles(files: FileList | File[]) {
+    const list = [...files];
+    if (list.length === 0) return;
+    setAttaching(true);
+    try {
+      for (const file of list) {
+        const parsed = await parseImportFile(file);
+        setAttachments((prev) => [...prev, attachmentFromParsed(parsed)]);
+      }
+    } catch (err) {
+      const fail: ChatMessage = {
+        id: crypto.randomUUID(),
+        role: "assistant",
+        body:
+          err instanceof Error
+            ? `No pude leer el archivo: ${err.message}`
+            : "No pude leer el archivo.",
+      };
+      setMessages((prev) => [...prev, fail]);
+    } finally {
+      setAttaching(false);
+    }
+  }
+
+  async function runLlm(
+    userText: string,
+    opts?: {
+      history?: ChatMessage[];
+      source?: string;
+      attachments?: AgentAttachment[];
+    },
+  ) {
     const seeded = SEEDED_PROMPTS[userText];
     const prompt = seeded?.prompt ?? userText;
     const displayUser = seeded?.display ?? userText;
+
+    void track("agent.send", {
+      source: opts?.source ?? (seeded ? "seed" : "text"),
+      seed: seeded ? userText.slice(0, 40) : null,
+      files: opts?.attachments?.length ?? 0,
+    });
 
     setBusy(true);
     setText("");
@@ -557,7 +643,8 @@ export function AgentPanel({
       const result = await runAgentTurn({
         userText: prompt,
         conversationId,
-        recentMessages: messages,
+        recentMessages: opts?.history ?? messages,
+        attachments: opts?.attachments,
         handlers: {
           onUserMessage: (msg) => {
             setMessages((prev) => [...prev, { ...msg, body: displayUser }]);
@@ -633,15 +720,31 @@ export function AgentPanel({
   async function submit(value: string) {
     if (!state || state.inputMode === "none" || busy || booting) return;
     const trimmed = value.trim();
-    if (!trimmed) return;
 
     const isMenuFreeText =
       state.step === "menu" &&
       (!MENU_CHIP_VALUES.has(trimmed) || trimmed === "diagnose");
 
+    // Con adjuntos siempre va al LLM (solo en modo libre se pueden adjuntar).
+    const pending = state.step === "menu" ? attachments : [];
+    if (pending.length > 0 && (isMenuFreeText || !trimmed)) {
+      if (attaching) return;
+      setAttachments([]);
+      await runLlm(trimmed || "Te adjunto un documento. Revísalo.", {
+        attachments: pending,
+      });
+      return;
+    }
+
+    if (!trimmed) return;
+
     if (isMenuFreeText) {
       await runLlm(trimmed);
       return;
+    }
+
+    if (MENU_CHIP_VALUES.has(trimmed)) {
+      void track("agent.chip", { chip: trimmed });
     }
 
     setBusy(true);
@@ -678,6 +781,56 @@ export function AgentPanel({
       setBusy(false);
     }
   }
+
+  function startEdit(m: ChatMessage) {
+    if (busy || booting) return;
+    setEditingId(m.id);
+    setEditText(m.body);
+  }
+
+  function cancelEdit() {
+    setEditingId(null);
+    setEditText("");
+  }
+
+  /** Edita un mensaje pasado: trunca el hilo desde ahí y relanza el turno. */
+  async function submitEdit(messageId: string) {
+    const trimmed = editText.trim();
+    if (!trimmed || busy || booting) return;
+    const idx = messages.findIndex((m) => m.id === messageId);
+    if (idx < 0) return;
+
+    const prior = messages.slice(0, idx);
+    const removedIds = messages.slice(idx).map((m) => m.id);
+    // Los adjuntos del mensaje editado se reenvían (texto extraído; las fotos
+    // base64 no se persisten, así que no reviven).
+    const oldAttachments = messages[idx]?.meta?.attachments?.map(
+      (a): AgentAttachment => ({
+        id: crypto.randomUUID(),
+        fileName: a.fileName,
+        kind: a.kind,
+        text: a.text,
+      }),
+    );
+    setEditingId(null);
+    setEditText("");
+    setMessages(prior);
+    await deleteMessages(removedIds);
+    await runLlm(trimmed, {
+      history: prior,
+      source: "edit",
+      attachments: oldAttachments,
+    });
+  }
+
+  /** Editar solo tiene sentido en modo libre (menú), no a mitad de un flujo scripted. */
+  const canEditMessages = !busy && !booting && state?.step === "menu";
+
+  // LLM en curso pero sin primer token visible (tools o pre-stream) → logo pulsando.
+  const streamingBody = streamingId
+    ? (messages.find((m) => m.id === streamingId)?.body ?? "")
+    : "";
+  const thinking = busy && streamStatus != null && streamingBody.length === 0;
 
   const displayChips =
     state?.step === "menu"
@@ -732,9 +885,9 @@ export function AgentPanel({
         variant="ghost"
         size="sm"
         className="h-7 px-2 text-xs"
-        onClick={onOpenConnections}
+        onClick={onOpenSettings}
       >
-        {hasUsableLlm() ? "Conexiones" : "Conectar API"}
+        {hasUsableLlm() ? "Ajustes" : "Conectar API"}
       </Button>
     </div>
   );
@@ -757,33 +910,108 @@ export function AgentPanel({
             {messages.map((m) => {
               const isStreaming =
                 busy && m.role === "assistant" && m.id === streamingId;
-              const showBubble =
-                m.body.length > 0 ||
-                (isStreaming && streamStatus === "writing");
-              if (!showBubble && m.role === "assistant") return null;
+              // Sin texto aún → el ThinkingMark de abajo cubre la espera.
+              if (m.role === "assistant" && m.body.length === 0) return null;
               return (
                 <div key={m.id} className="flex flex-col gap-1.5">
-                  <div
-                    className={
-                      m.role === "assistant"
-                        ? "max-w-[90%] rounded-2xl bg-card px-3.5 py-2.5 text-sm leading-relaxed text-foreground"
-                        : "ml-auto max-w-[85%] rounded-2xl bg-primary px-3.5 py-2.5 text-sm leading-relaxed text-primary-foreground"
-                    }
-                  >
-                    {m.role === "assistant" ? (
-                      <>
-                        <ChatMarkdown>{m.body}</ChatMarkdown>
-                        {isStreaming && streamStatus === "writing" && (
-                          <span
-                            aria-hidden
-                            className="ml-0.5 inline-block h-[1em] w-[2px] translate-y-[2px] animate-pulse bg-foreground/70"
-                          />
+                  {m.role === "assistant" ? (
+                    <div className="px-0.5 py-1 text-sm leading-relaxed text-foreground">
+                      <ChatMarkdown>{m.body}</ChatMarkdown>
+                      {isStreaming && streamStatus === "writing" && (
+                        <span
+                          aria-hidden
+                          className="ml-0.5 inline-block h-[1em] w-[2px] translate-y-[2px] animate-pulse bg-foreground/70"
+                        />
+                      )}
+                    </div>
+                  ) : editingId === m.id ? (
+                    <div className="ml-auto w-full max-w-[85%] rounded-2xl border border-border bg-card p-2">
+                      <Textarea
+                        autoFocus
+                        value={editText}
+                        onChange={(e) => setEditText(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Escape") {
+                            e.preventDefault();
+                            cancelEdit();
+                          } else if (
+                            e.key === "Enter" &&
+                            !e.shiftKey &&
+                            !e.nativeEvent.isComposing
+                          ) {
+                            e.preventDefault();
+                            void submitEdit(m.id);
+                          }
+                        }}
+                        className="max-h-48 min-h-9 resize-none border-none bg-transparent px-1.5 py-1 shadow-none focus-visible:ring-0"
+                      />
+                      <div className="mt-1.5 flex justify-end gap-2">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          onClick={cancelEdit}
+                        >
+                          Cancelar
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          disabled={busy || !editText.trim()}
+                          onClick={() => void submitEdit(m.id)}
+                        >
+                          Enviar
+                        </Button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div
+                      className="ml-auto flex max-w-[85%] items-center gap-1.5"
+                      onMouseEnter={() => setHoveredMsgId(m.id)}
+                      onMouseLeave={() =>
+                        setHoveredMsgId((cur) => (cur === m.id ? null : cur))
+                      }
+                    >
+                      {canEditMessages && (
+                        <button
+                          type="button"
+                          aria-label="Editar mensaje"
+                          className={cn(
+                            "cursor-pointer rounded-md p-1 text-muted-foreground transition-opacity hover:bg-card hover:text-foreground focus-visible:opacity-100",
+                            hoveredMsgId === m.id
+                              ? "opacity-100"
+                              : "pointer-events-none opacity-0",
+                          )}
+                          onClick={() => startEdit(m)}
+                        >
+                          <Pencil className="size-3.5" aria-hidden />
+                        </button>
+                      )}
+                      <div className="rounded-2xl bg-card px-3.5 py-2.5 text-sm leading-relaxed whitespace-pre-wrap text-foreground">
+                        {m.body}
+                        {(m.meta?.attachments?.length ?? 0) > 0 && (
+                          <div
+                            className={cn(
+                              "flex flex-wrap gap-1.5",
+                              m.body && "mt-2",
+                            )}
+                          >
+                            {m.meta?.attachments?.map((a, i) => (
+                              <span
+                                key={`${a.fileName}-${i}`}
+                                className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-1.5 py-0.5 text-xs text-muted-foreground"
+                              >
+                                <Paperclip className="size-3" aria-hidden />
+                                <span className="max-w-44 truncate">
+                                  {a.fileName}
+                                </span>
+                              </span>
+                            ))}
+                          </div>
                         )}
-                      </>
-                    ) : (
-                      m.body
-                    )}
-                  </div>
+                      </div>
+                    </div>
+                  )}
                   {m.role === "assistant" &&
                     m.meta?.pendingChanges
                       ?.filter((c) => c.status === "pending")
@@ -916,18 +1144,8 @@ export function AgentPanel({
                 </div>
               );
             })}
-            {busy && state?.step === "menu" && streamStatus === "tools" && (
-              <p className="text-xs text-muted-foreground">
-                Revisando tu foto…
-              </p>
-            )}
-            {busy &&
-              state?.step === "menu" &&
-              streamStatus === "writing" &&
-              !streamingId && (
-                <p className="text-xs text-muted-foreground">Pensando…</p>
-              )}
-            {busy && state?.step !== "menu" && (
+            {thinking && <ThinkingMark />}
+            {busy && !streamStatus && state?.step !== "menu" && (
               <p className="text-xs text-muted-foreground">Guardando…</p>
             )}
             <div ref={bottomRef} />
@@ -967,23 +1185,105 @@ export function AgentPanel({
             </div>
           )}
 
+          {state?.inputMode === "text" &&
+            (attachments.length > 0 || attaching) && (
+              <div className="mb-2 flex flex-wrap gap-1.5">
+                {attachments.map((a) => (
+                  <span
+                    key={a.id}
+                    className="inline-flex items-center gap-1 rounded-md border border-border bg-card px-2 py-1 text-xs text-foreground"
+                  >
+                    <Paperclip
+                      className="size-3 text-muted-foreground"
+                      aria-hidden
+                    />
+                    <span className="max-w-44 truncate">{a.fileName}</span>
+                    <button
+                      type="button"
+                      aria-label={`Quitar ${a.fileName}`}
+                      className="cursor-pointer text-muted-foreground hover:text-foreground"
+                      onClick={() =>
+                        setAttachments((prev) =>
+                          prev.filter((x) => x.id !== a.id),
+                        )
+                      }
+                    >
+                      <X className="size-3" aria-hidden />
+                    </button>
+                  </span>
+                ))}
+                {attaching && (
+                  <span className="inline-flex items-center gap-1 rounded-md border border-border bg-card px-2 py-1 text-xs text-muted-foreground">
+                    <Loader2 className="size-3 animate-spin" aria-hidden />
+                    Leyendo…
+                  </span>
+                )}
+              </div>
+            )}
+
           {state?.inputMode === "text" && (
             <form
-              className="flex gap-2"
+              className="flex items-end gap-2"
               onSubmit={(e) => {
                 e.preventDefault();
                 void submit(text);
               }}
             >
-              <Input
+              {state.step === "menu" && (
+                <>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    multiple
+                    accept=".pdf,.csv,.tsv,.xlsx,.xls,.png,.jpg,.jpeg,.webp,.heic,.gif"
+                    className="hidden"
+                    onChange={(e) => {
+                      if (e.target.files) void handleFiles(e.target.files);
+                      e.target.value = "";
+                    }}
+                  />
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="size-9 shrink-0 p-0 text-muted-foreground"
+                    aria-label="Adjuntar documento (PDF, Excel, CSV o foto)"
+                    disabled={busy || booting || attaching}
+                    onClick={() => fileInputRef.current?.click()}
+                  >
+                    <Paperclip className="size-4" aria-hidden />
+                  </Button>
+                </>
+              )}
+              <Textarea
                 value={text}
                 onChange={(e) => setText(e.target.value)}
+                onKeyDown={(e) => {
+                  // Enter envía; Shift+Enter hace salto de línea.
+                  if (
+                    e.key === "Enter" &&
+                    !e.shiftKey &&
+                    !e.nativeEvent.isComposing
+                  ) {
+                    e.preventDefault();
+                    void submit(text);
+                  }
+                }}
                 placeholder={state.placeholder}
                 disabled={busy || booting}
                 autoFocus
-                className="bg-card"
+                rows={1}
+                className="max-h-40 min-h-9 resize-none bg-card py-2"
               />
-              <Button type="submit" disabled={busy || booting || !text.trim()}>
+              <Button
+                type="submit"
+                disabled={
+                  busy ||
+                  booting ||
+                  attaching ||
+                  (!text.trim() && attachments.length === 0)
+                }
+              >
                 Enviar
               </Button>
             </form>

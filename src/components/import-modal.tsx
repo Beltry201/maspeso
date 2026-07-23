@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
+  Banknote,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -13,6 +14,7 @@ import {
   Pencil,
   Plus,
   Receipt,
+  RefreshCw,
   Upload,
   Wallet,
   X,
@@ -22,12 +24,15 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Progress } from "@/components/ui/progress";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { hasUsableLlm } from "@/lib/agent";
+import { hasUsableLlm, isConnectionConfigured } from "@/lib/agent";
 import {
   ENTRY_CATEGORIES,
   INSTITUTION_SUGGESTIONS,
@@ -47,13 +52,19 @@ import {
   recomputeBriefTotals,
   renameStatement,
   runImportQueue,
+  updateInstrumentDeclaration,
+  identifyCreditCard,
+  syncCreditInstrumentDebt,
+  type CardResearchStatus,
   type ImportJob,
   type InstrumentOverview,
   type InstrumentPreview,
   type StatementDetail,
 } from "@/lib/import";
 import type { SubscriptionToCreate } from "@/lib/import/confirm";
+import { loadProfile, updateCashOnHand } from "@/lib/ledger";
 import { formatMoney } from "@/lib/money";
+import { parseAmountToMinor } from "@/lib/parse-amount";
 import type {
   BankAccountWithInstruments,
   Currency,
@@ -67,7 +78,9 @@ type Props = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onConfirmed: () => void;
-  onOpenConnections: () => void;
+  /** Tras crear cuenta, archivar o declarar saldo. */
+  onAccountsChanged?: () => void;
+  onOpenSettings: (section?: "connections" | "integrations") => void;
 };
 
 type View =
@@ -88,6 +101,24 @@ type View =
   | { step: "error"; message: string };
 
 const CURRENCIES: Currency[] = ["COP", "USD", "MXN"];
+
+type BalanceEditorTarget =
+  | {
+      kind: "instrument";
+      instrumentId: string;
+      title: string;
+      currency: Currency;
+      instrumentKind: Instrument["kind"];
+      balanceMinor: number | null;
+      paymentDueDay: number | null;
+      statementCloseDay: number | null;
+      productLabel: string | null;
+    }
+  | {
+      kind: "cash";
+      currency: Currency;
+      balanceMinor: number | null;
+    };
 
 /** Propuesta de suscripción del lote, editable por el usuario. */
 type SubProposal = {
@@ -117,11 +148,25 @@ export function ImportModal({
   open,
   onOpenChange,
   onConfirmed,
-  onOpenConnections,
+  onAccountsChanged,
+  onOpenSettings,
 }: Props) {
   const [view, setView] = useState<View>({ step: "universe" });
   const [accounts, setAccounts] = useState<BankAccountWithInstruments[]>([]);
   const [loadingAccounts, setLoadingAccounts] = useState(false);
+  const [cashExtraMinor, setCashExtraMinor] = useState<number | null>(null);
+  const [cashExtraCurrency, setCashExtraCurrency] = useState<Currency | null>(
+    null,
+  );
+  const [balanceEditor, setBalanceEditor] = useState<BalanceEditorTarget | null>(
+    null,
+  );
+  const [cardResearch, setCardResearch] = useState<
+    Record<string, CardResearchStatus>
+  >({});
+  const [cardResearchError, setCardResearchError] = useState<
+    Record<string, string>
+  >({});
   const [activeInstrument, setActiveInstrument] = useState<{
     instrument: Instrument;
     accountName: string;
@@ -140,8 +185,28 @@ export function ImportModal({
   const loadAccounts = useCallback(async () => {
     setLoadingAccounts(true);
     try {
-      const list = await listBankAccounts();
+      const [list, profile] = await Promise.all([
+        listBankAccounts(),
+        loadProfile(),
+      ]);
       setAccounts(list);
+      setCashExtraMinor(profile.cashOnHandMinor);
+      setCashExtraCurrency(profile.cashOnHandCurrency);
+      setActiveInstrument((prev) => {
+        if (!prev) return prev;
+        for (const acc of list) {
+          const inst = acc.instruments.find(
+            (i) => i.id === prev.instrument.id,
+          );
+          if (inst) {
+            return {
+              instrument: inst,
+              accountName: acc.label || acc.institution,
+            };
+          }
+        }
+        return prev;
+      });
       setView((prev) =>
         prev.step === "universe" && list.length === 0
           ? { step: "newAccount" }
@@ -151,6 +216,43 @@ export function ImportModal({
       setLoadingAccounts(false);
     }
   }, []);
+
+  const runCardResearch = useCallback(
+    async (instrument: Instrument, accountName: string) => {
+      const id = instrument.id;
+      setCardResearch((prev) => ({ ...prev, [id]: "running" }));
+      setCardResearchError((prev) => {
+        const next = { ...prev };
+        delete next[id];
+        return next;
+      });
+      const result = await identifyCreditCard({
+        instrumentId: id,
+        institution: accountName,
+        productHint: instrument.productLabel,
+      });
+      if (result.ok) {
+        setCardResearch((prev) => ({ ...prev, [id]: "ok" }));
+        await loadAccounts();
+        onAccountsChanged?.();
+        const acc = (await listBankAccounts()).find((a) =>
+          a.instruments.some((i) => i.id === id),
+        );
+        const inst = acc?.instruments.find((i) => i.id === id);
+        if (acc && inst?.kind === "credit") {
+          await syncCreditInstrumentDebt(acc, inst);
+          onAccountsChanged?.();
+        }
+      } else {
+        setCardResearch((prev) => ({ ...prev, [id]: "failed" }));
+        setCardResearchError((prev) => ({ ...prev, [id]: result.error }));
+        if (result.needsSetup) {
+          // Deja el modal abierto; el retry / copy apunta a Ajustes.
+        }
+      }
+    },
+    [loadAccounts, onAccountsChanged],
+  );
 
   useEffect(() => {
     if (open) {
@@ -163,6 +265,7 @@ export function ImportModal({
     cancelledRef.current = true;
     setView({ step: "universe" });
     setActiveInstrument(null);
+    setBalanceEditor(null);
     setJobs([]);
     jobsRef.current = [];
     setQueueRunning(false);
@@ -274,7 +377,7 @@ export function ImportModal({
       setView({
         step: "error",
         message:
-          "Para leer extractos necesito un modelo con visión/texto. Conecta una API key en Conexiones.",
+          "Para leer extractos necesito un modelo con visión/texto. Conecta una API key en Ajustes → Conexiones.",
       });
       return;
     }
@@ -404,8 +507,8 @@ export function ImportModal({
   const headerCopy = (() => {
     if (view.step === "universe")
       return {
-        title: "Tus cuentas",
-        desc: "Elige una cuenta para ver extractos, balance y suscripciones.",
+        title: "Liquidez",
+        desc: "Saldos por cuenta (débito y crédito), efectivo y extractos.",
       };
     if (view.step === "newAccount")
       return {
@@ -445,6 +548,7 @@ export function ImportModal({
   })();
 
   return (
+    <>
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent className="flex max-h-[min(90vh,820px)] w-full max-w-2xl flex-col gap-0 overflow-hidden border-border bg-background p-0 sm:max-w-2xl">
         <DialogHeader className="shrink-0 border-b border-border px-6 py-5 text-left">
@@ -459,14 +563,37 @@ export function ImportModal({
             <UniverseStep
               accounts={accounts}
               loading={loadingAccounts}
+              cashExtraMinor={cashExtraMinor}
+              cashExtraCurrency={cashExtraCurrency}
               onNewAccount={() => setView({ step: "newAccount" })}
               onPickInstrument={(instrument, accountName) => {
                 setActiveInstrument({ instrument, accountName });
                 setView({ step: "instrument" });
               }}
+              onEditBalance={(instrument, accountName, currency) => {
+                setBalanceEditor({
+                  kind: "instrument",
+                  instrumentId: instrument.id,
+                  title: `${accountName} · ${instrument.label}`,
+                  currency,
+                  instrumentKind: instrument.kind,
+                  balanceMinor: instrument.balanceMinor,
+                  paymentDueDay: instrument.paymentDueDay,
+                  statementCloseDay: instrument.statementCloseDay,
+                  productLabel: instrument.productLabel,
+                });
+              }}
+              onEditCash={() => {
+                setBalanceEditor({
+                  kind: "cash",
+                  currency: cashExtraCurrency ?? "COP",
+                  balanceMinor: cashExtraMinor,
+                });
+              }}
               onArchiveInstrument={async (id) => {
                 await archiveInstrument(id);
                 await loadAccounts();
+                onAccountsChanged?.();
               }}
             />
           )}
@@ -481,6 +608,7 @@ export function ImportModal({
                   currency,
                 });
                 await loadAccounts();
+                onAccountsChanged?.();
                 const debit = created.instruments.find(
                   (i) => i.kind === "debit",
                 );
@@ -499,7 +627,14 @@ export function ImportModal({
 
           {view.step === "instrument" && activeInstrument && (
             <InstrumentDetailStep
-              instrumentId={activeInstrument.instrument.id}
+              instrument={activeInstrument.instrument}
+              researchStatus={
+                cardResearch[activeInstrument.instrument.id] ??
+                (activeInstrument.instrument.productContext ? "ok" : "idle")
+              }
+              researchError={
+                cardResearchError[activeInstrument.instrument.id] ?? null
+              }
               onBack={() => {
                 setActiveInstrument(null);
                 setView({ step: "universe" });
@@ -508,6 +643,32 @@ export function ImportModal({
               onOpenStatement={(batchId) =>
                 setView({ step: "statement", batchId })
               }
+              onEditBalance={() => {
+                const acc = accounts.find((a) =>
+                  a.instruments.some(
+                    (i) => i.id === activeInstrument.instrument.id,
+                  ),
+                );
+                const inst = activeInstrument.instrument;
+                setBalanceEditor({
+                  kind: "instrument",
+                  instrumentId: inst.id,
+                  title: `${activeInstrument.accountName} · ${inst.label}`,
+                  currency: acc?.currency ?? "COP",
+                  instrumentKind: inst.kind,
+                  balanceMinor: inst.balanceMinor,
+                  paymentDueDay: inst.paymentDueDay,
+                  statementCloseDay: inst.statementCloseDay,
+                  productLabel: inst.productLabel,
+                });
+              }}
+              onResearchCard={() => {
+                void runCardResearch(
+                  activeInstrument.instrument,
+                  activeInstrument.accountName,
+                );
+              }}
+              onOpenSettings={onOpenSettings}
             />
           )}
 
@@ -623,10 +784,10 @@ export function ImportModal({
                   <Button
                     onClick={() => {
                       handleOpenChange(false);
-                      onOpenConnections();
+                      onOpenSettings("connections");
                     }}
                   >
-                    Ir a Conexiones
+                    Ir a Ajustes
                   </Button>
                 )}
               </div>
@@ -713,6 +874,92 @@ export function ImportModal({
         />
       </DialogContent>
     </Dialog>
+
+      {balanceEditor && (
+        <DeclaredBalanceDialog
+          target={balanceEditor}
+          onOpenChange={(next) => {
+            if (!next) setBalanceEditor(null);
+          }}
+          onSave={async (result) => {
+            if (balanceEditor.kind === "cash") {
+              await updateCashOnHand(result.balanceMinor, result.currency);
+              setCashExtraMinor(result.balanceMinor);
+              setCashExtraCurrency(
+                result.balanceMinor == null ? null : result.currency,
+              );
+            } else {
+              await updateInstrumentDeclaration(balanceEditor.instrumentId, {
+                balanceMinor: result.balanceMinor,
+                paymentDueDay: result.paymentDueDay,
+                statementCloseDay: result.statementCloseDay,
+                productLabel: result.productLabel,
+              });
+              const patchInstrument = (inst: Instrument): Instrument =>
+                inst.id === balanceEditor.instrumentId
+                  ? {
+                      ...inst,
+                      balanceMinor: result.balanceMinor,
+                      balanceUpdatedAt:
+                        result.balanceMinor == null
+                          ? null
+                          : new Date().toISOString(),
+                      paymentDueDay:
+                        result.paymentDueDay !== undefined
+                          ? result.paymentDueDay
+                          : inst.paymentDueDay,
+                      statementCloseDay:
+                        result.statementCloseDay !== undefined
+                          ? result.statementCloseDay
+                          : inst.statementCloseDay,
+                      productLabel:
+                        result.productLabel !== undefined
+                          ? result.productLabel
+                          : inst.productLabel,
+                    }
+                  : inst;
+              let synced: Instrument | null = null;
+              setAccounts((prev) =>
+                prev.map((acc) => ({
+                  ...acc,
+                  instruments: acc.instruments.map((inst) => {
+                    const next = patchInstrument(inst);
+                    if (inst.id === balanceEditor.instrumentId) synced = next;
+                    return next;
+                  }),
+                })),
+              );
+              setActiveInstrument((prev) =>
+                prev && prev.instrument.id === balanceEditor.instrumentId
+                  ? {
+                      ...prev,
+                      instrument: patchInstrument(prev.instrument),
+                    }
+                  : prev,
+              );
+
+              if (balanceEditor.instrumentKind === "credit") {
+                const acc = accounts.find((a) =>
+                  a.instruments.some(
+                    (i) => i.id === balanceEditor.instrumentId,
+                  ),
+                );
+                const inst =
+                  synced ??
+                  acc?.instruments.find(
+                    (i) => i.id === balanceEditor.instrumentId,
+                  );
+                if (acc && inst) {
+                  await syncCreditInstrumentDebt(acc, patchInstrument(inst));
+                }
+              }
+            }
+            setBalanceEditor(null);
+            onAccountsChanged?.();
+          }}
+        />
+      )}
+    </>
   );
 }
 
@@ -728,14 +975,26 @@ function monthLabelShort(periodMonth: string): string {
 function UniverseStep({
   accounts,
   loading,
+  cashExtraMinor,
+  cashExtraCurrency,
   onNewAccount,
   onPickInstrument,
+  onEditBalance,
+  onEditCash,
   onArchiveInstrument,
 }: {
   accounts: BankAccountWithInstruments[];
   loading: boolean;
+  cashExtraMinor: number | null;
+  cashExtraCurrency: Currency | null;
   onNewAccount: () => void;
   onPickInstrument: (instrument: Instrument, accountName: string) => void;
+  onEditBalance: (
+    instrument: Instrument,
+    accountName: string,
+    currency: Currency,
+  ) => void;
+  onEditCash: () => void;
   onArchiveInstrument: (id: string) => Promise<void>;
 }) {
   const [previews, setPreviews] = useState<Map<string, InstrumentPreview>>(
@@ -781,10 +1040,6 @@ function UniverseStep({
             (s, p) => s + (p?.statementCount ?? 0),
             0,
           );
-          const accountNet = instPreviews.reduce(
-            (s, p) => s + (p?.netMinor ?? 0),
-            0,
-          );
           const hasAnyFlow = instPreviews.some(
             (p) => p && (p.entryCount > 0 || p.statementCount > 0),
           );
@@ -802,7 +1057,7 @@ function UniverseStep({
                   <p className="mt-0.5 text-[11px] text-muted-foreground">
                     {previewsReady
                       ? totalStatements > 0
-                        ? `${totalStatements} extracto${totalStatements === 1 ? "" : "s"} · flujo ${formatMoney(accountNet, account.currency)}`
+                        ? `${totalStatements} extracto${totalStatements === 1 ? "" : "s"}`
                         : "Sin extractos todavía"
                       : "…"}
                   </p>
@@ -818,6 +1073,7 @@ function UniverseStep({
                   const empty =
                     !preview ||
                     (preview.statementCount === 0 && preview.entryCount === 0);
+                  const declared = inst.balanceMinor;
 
                   return (
                     <div
@@ -837,42 +1093,81 @@ function UniverseStep({
                             <span className="text-sm font-medium text-foreground">
                               {inst.label}
                             </span>
-                            {!empty && preview && (
-                              <span
-                                className={`shrink-0 text-sm font-medium tabular-nums ${
-                                  preview.netMinor >= 0
-                                    ? "text-primary"
-                                    : "text-foreground"
-                                }`}
-                              >
-                                {formatMoney(
-                                  preview.netMinor,
-                                  account.currency,
-                                )}
+                            {declared != null ? (
+                              <span className="shrink-0 text-sm font-medium tabular-nums text-foreground">
+                                {formatMoney(declared, account.currency)}
+                              </span>
+                            ) : (
+                              <span className="shrink-0 text-xs text-warning">
+                                {inst.kind === "credit"
+                                  ? "sin deuda"
+                                  : "sin saldo"}
                               </span>
                             )}
                           </span>
                           <span className="mt-0.5 block text-[11px] leading-snug text-muted-foreground">
                             {!previewsReady
                               ? "Cargando…"
-                              : empty
-                                ? "Trae extractos para ver el flujo"
-                                : [
-                                    preview.statementCount > 0
-                                      ? `${preview.statementCount} extracto${preview.statementCount === 1 ? "" : "s"}`
-                                      : null,
-                                    preview.subscriptionCount > 0
-                                      ? `${preview.subscriptionCount} suscrip.`
-                                      : null,
-                                    preview.lastPeriodMonth
-                                      ? `hasta ${monthLabelShort(preview.lastPeriodMonth)}`
-                                      : null,
-                                  ]
-                                    .filter(Boolean)
-                                    .join(" · ")}
+                              : [
+                                  inst.kind === "credit" && declared != null
+                                    ? "Deuda a la fecha"
+                                    : null,
+                                  inst.kind === "credit" &&
+                                  inst.paymentDueDay != null
+                                    ? `pago día ${inst.paymentDueDay}`
+                                    : null,
+                                  inst.kind === "credit" &&
+                                  inst.statementCloseDay != null
+                                    ? `corte día ${inst.statementCloseDay}`
+                                    : null,
+                                  inst.kind === "credit" && inst.productLabel
+                                    ? inst.productLabel
+                                    : null,
+                                  empty
+                                    ? inst.kind === "credit"
+                                      ? declared == null
+                                        ? "Declara la deuda o trae extractos"
+                                        : "Trae extractos para ver el flujo"
+                                      : "Trae extractos o declara el saldo"
+                                    : [
+                                        preview!.statementCount > 0
+                                          ? `${preview!.statementCount} extracto${preview!.statementCount === 1 ? "" : "s"}`
+                                          : null,
+                                        preview!.subscriptionCount > 0
+                                          ? `${preview!.subscriptionCount} suscrip.`
+                                          : null,
+                                        preview!.lastPeriodMonth
+                                          ? `hasta ${monthLabelShort(preview!.lastPeriodMonth)}`
+                                          : null,
+                                        `flujo ${formatMoney(preview!.netMinor, account.currency)}`,
+                                      ]
+                                        .filter(Boolean)
+                                        .join(" · "),
+                                ]
+                                  .filter(Boolean)
+                                  .join(" · ")}
                           </span>
                         </span>
                         <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={
+                          inst.kind === "credit"
+                            ? `Declarar deuda de ${inst.label}`
+                            : `Declarar saldo de ${inst.label}`
+                        }
+                        title={
+                          inst.kind === "credit"
+                            ? "Declarar deuda"
+                            : "Declarar saldo"
+                        }
+                        onClick={() =>
+                          onEditBalance(inst, accountName, account.currency)
+                        }
+                        className="flex w-9 items-center justify-center rounded-xl text-muted-foreground transition-colors hover:bg-card hover:text-foreground"
+                      >
+                        <Pencil className="size-3.5 shrink-0" />
                       </button>
                       <button
                         type="button"
@@ -895,13 +1190,42 @@ function UniverseStep({
                   account.instruments.length > 0 &&
                   previewsReady && (
                     <p className="px-0.5 text-[11px] leading-relaxed text-muted-foreground/80">
-                      Elige Débito o Crédito para empezar a traer extractos.
+                      Declara el saldo o elige Débito/Crédito para traer
+                      extractos.
                     </p>
                   )}
               </div>
             </div>
           );
         })}
+
+        <button
+          type="button"
+          onClick={onEditCash}
+          className="flex w-full items-center gap-3 rounded-2xl bg-card px-5 py-4 text-left ring-1 ring-border transition-colors hover:ring-primary/40"
+        >
+          <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-background text-foreground ring-1 ring-border">
+            <Banknote className="size-3.5" />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="flex items-baseline justify-between gap-2">
+              <span className="text-sm font-medium text-foreground">
+                Efectivo / sin banco
+              </span>
+              {cashExtraMinor != null ? (
+                <span className="tabular text-sm font-medium text-foreground">
+                  {formatMoney(cashExtraMinor, cashExtraCurrency ?? "COP")}
+                </span>
+              ) : (
+                <span className="text-xs text-muted-foreground">—</span>
+              )}
+            </span>
+            <span className="mt-0.5 block text-[11px] text-muted-foreground">
+              Fuera de cuenta bancaria · toca para declarar
+            </span>
+          </span>
+          <Pencil className="size-3.5 shrink-0 text-muted-foreground" />
+        </button>
 
         <button
           type="button"
@@ -916,16 +1240,38 @@ function UniverseStep({
 }
 
 function InstrumentDetailStep({
-  instrumentId,
+  instrument,
+  researchStatus,
+  researchError,
   onBack,
   onImport,
   onOpenStatement,
+  onEditBalance,
+  onResearchCard,
+  onOpenSettings,
 }: {
-  instrumentId: string;
+  instrument: Instrument;
+  researchStatus: CardResearchStatus;
+  researchError: string | null;
   onBack: () => void;
   onImport: () => void;
   onOpenStatement: (batchId: string) => void;
+  onEditBalance: () => void;
+  onResearchCard: () => void;
+  onOpenSettings: (section?: "connections" | "integrations") => void;
 }) {
+  const instrumentId = instrument.id;
+  const isCredit = instrument.kind === "credit";
+  const declaredBalanceMinor = instrument.balanceMinor;
+  const researching = researchStatus === "running";
+  const researchFailed = researchStatus === "failed";
+  // Solo "falta setup" si AÚN no está conectado — si ya guardaron Tavily/LLM,
+  // el error viejo no debe bloquear el reintento.
+  const missingWebSearch =
+    researchFailed && !isConnectionConfigured("tavily");
+  const missingLlm = researchFailed && !hasUsableLlm();
+  const needsSetup = missingWebSearch || missingLlm;
+  const setupSection = missingWebSearch ? "integrations" : "connections";
   const [overview, setOverview] = useState<InstrumentOverview | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -1014,6 +1360,132 @@ function InstrumentDetailStep({
           </Button>
         </div>
 
+        <div className="relative">
+          <button
+            type="button"
+            onClick={onEditBalance}
+            className="flex w-full items-center justify-between gap-3 rounded-2xl bg-card px-5 py-4 text-left ring-1 ring-border transition-colors hover:ring-primary/40"
+          >
+            <div className="min-w-0">
+              <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                {isCredit ? "Deuda a la fecha" : "Saldo declarado"}
+              </p>
+              {declaredBalanceMinor != null ? (
+                <p className="mt-1 font-display text-2xl font-semibold tabular-nums text-foreground">
+                  {formatMoney(declaredBalanceMinor, overview.currency)}
+                </p>
+              ) : (
+                <p className="mt-1 text-base font-medium text-warning">
+                  {isCredit ? "Sin deuda declarada" : "Sin saldo declarado"}
+                </p>
+              )}
+              {isCredit ? (
+                <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground/80">
+                  Lo que debes hoy en la tarjeta.
+                  {instrument.paymentDueDay != null
+                    ? ` · Pago día ${instrument.paymentDueDay}`
+                    : ""}
+                  {instrument.statementCloseDay != null
+                    ? ` · Corte día ${instrument.statementCloseDay}`
+                    : ""}
+                  {" · "}
+                  El corte cierra el ciclo; el pago es la fecha límite para no
+                  generar interés.
+                </p>
+              ) : (
+                <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground/80">
+                  Lo que hay hoy en el banco. Alimenta el runway.
+                </p>
+              )}
+            </div>
+            <Pencil className="size-4 shrink-0 text-muted-foreground" />
+          </button>
+          {isCredit && researchFailed && (
+            <button
+              type="button"
+              title={researchError ?? "Reintentar identificación"}
+              aria-label="Reintentar identificación de la tarjeta"
+              onClick={(e) => {
+                e.stopPropagation();
+                onResearchCard();
+              }}
+              className="absolute right-12 top-4 flex size-8 items-center justify-center rounded-lg text-warning transition-colors hover:bg-warning/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <RefreshCw className="size-3.5" aria-hidden />
+            </button>
+          )}
+        </div>
+
+        {isCredit && (
+          <div className="rounded-2xl bg-card px-5 py-4 ring-1 ring-border">
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                  Ficha de la tarjeta
+                </p>
+                {researching ? (
+                  <p className="mt-1 flex items-center gap-2 text-sm text-muted-foreground">
+                    <Loader2 className="size-3.5 animate-spin" aria-hidden />
+                    Buscando tasas y beneficios…
+                  </p>
+                ) : instrument.productLabel ? (
+                  <p className="mt-1 text-sm font-medium text-foreground">
+                    {instrument.productLabel}
+                  </p>
+                ) : (
+                  <p className="mt-1 text-sm text-muted-foreground">
+                    Aún no sabemos cuál es (Visa Clásica, Amex Gold…).
+                  </p>
+                )}
+                {instrument.productContext && !researching ? (
+                  <p className="mt-2 whitespace-pre-wrap text-[11px] leading-relaxed text-muted-foreground">
+                    {instrument.productContext}
+                  </p>
+                ) : researchFailed && researchError ? (
+                  <p className="mt-1 text-[11px] text-warning">{researchError}</p>
+                ) : !researching && !instrument.productContext ? (
+                  <p className="mt-1 text-[11px] text-muted-foreground/80">
+                    Identificar busca en internet (Tavily) y guarda la ficha
+                    aquí — sin abrir el chat.
+                  </p>
+                ) : null}
+                {needsSetup && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenSettings(setupSection)}
+                    className="mt-2 text-[11px] text-primary underline underline-offset-2 hover:text-foreground"
+                  >
+                    {missingWebSearch
+                      ? "Conectar Tavily en Ajustes"
+                      : "Conectar modelo en Ajustes"}
+                  </button>
+                )}
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="shrink-0 gap-1.5"
+                disabled={researching}
+                onClick={() => onResearchCard()}
+              >
+                {researching ? (
+                  <Loader2 className="size-3.5 animate-spin" aria-hidden />
+                ) : researchFailed ? (
+                  <RefreshCw className="size-3.5" aria-hidden />
+                ) : null}
+                {researching
+                  ? "Buscando…"
+                  : researchFailed
+                    ? "Reintentar"
+                    : instrument.productContext
+                      ? "Actualizar"
+                      : "Identificar"}
+              </Button>
+            </div>
+          </div>
+        )}
+
         <div className="rounded-2xl bg-card px-5 py-4 ring-1 ring-border">
           <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
             Flujo en esta cuenta
@@ -1029,8 +1501,8 @@ function InstrumentDetailStep({
               : ""}
           </p>
           <p className="mt-2 text-[11px] leading-relaxed text-muted-foreground/80">
-            No es el saldo del banco: es entra menos sale de lo que ya
-            importaste.
+            No es {isCredit ? "la deuda" : "el saldo"} del banco: es entra menos
+            sale de lo que ya importaste.
           </p>
         </div>
 
@@ -2199,5 +2671,265 @@ function Stat({
         {value}
       </p>
     </div>
+  );
+}
+
+function minorToInput(minor: number, currency: Currency): string {
+  if (currency === "COP") {
+    return new Intl.NumberFormat("es-CO").format(minor);
+  }
+  return (minor / 100).toLocaleString("es-CO", {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 2,
+  });
+}
+
+function DeclaredBalanceDialog({
+  target,
+  onOpenChange,
+  onSave,
+}: {
+  target: BalanceEditorTarget;
+  onOpenChange: (open: boolean) => void;
+  onSave: (result: {
+    balanceMinor: number | null;
+    currency: Currency;
+    paymentDueDay?: number | null;
+    statementCloseDay?: number | null;
+    productLabel?: string | null;
+  }) => Promise<void>;
+}) {
+  const isCredit =
+    target.kind === "instrument" && target.instrumentKind === "credit";
+  const title =
+    target.kind === "cash" ? "Efectivo / sin banco" : target.title;
+  const currencyEditable = target.kind === "cash";
+  const [currency, setCurrency] = useState<Currency>(target.currency);
+  const [amountRaw, setAmountRaw] = useState(
+    target.balanceMinor != null
+      ? minorToInput(target.balanceMinor, target.currency)
+      : "",
+  );
+  const [paymentDueRaw, setPaymentDueRaw] = useState(
+    target.kind === "instrument" && target.paymentDueDay != null
+      ? String(target.paymentDueDay)
+      : "",
+  );
+  const [closeDayRaw, setCloseDayRaw] = useState(
+    target.kind === "instrument" && target.statementCloseDay != null
+      ? String(target.statementCloseDay)
+      : "",
+  );
+  const [productLabel, setProductLabel] = useState(
+    target.kind === "instrument" ? (target.productLabel ?? "") : "",
+  );
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  function parseDay(raw: string): number | null | undefined {
+    const t = raw.trim();
+    if (!t) return null;
+    const d = Number(t);
+    if (!Number.isInteger(d) || d < 1 || d > 31) return undefined;
+    return d;
+  }
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    const trimmed = amountRaw.trim();
+    if (!trimmed) {
+      setError(
+        isCredit ? "¿Cuánto debes hoy?" : "Escribe cuánto hay hoy.",
+      );
+      return;
+    }
+    const balanceMinor = parseAmountToMinor(trimmed, currency);
+    if (balanceMinor == null || balanceMinor < 0) {
+      setError(
+        currency === "COP"
+          ? "Ese monto no me cuadró. Prueba algo como 2.500.000"
+          : "Ese monto no me cuadró. Prueba algo como 81,37",
+      );
+      return;
+    }
+
+    let paymentDueDay: number | null | undefined;
+    let statementCloseDay: number | null | undefined;
+    if (isCredit) {
+      paymentDueDay = parseDay(paymentDueRaw);
+      if (paymentDueDay === undefined) {
+        setError("El día de pago debe ser entre 1 y 31 (o vacío).");
+        return;
+      }
+      statementCloseDay = parseDay(closeDayRaw);
+      if (statementCloseDay === undefined) {
+        setError("El día de corte debe ser entre 1 y 31 (o vacío).");
+        return;
+      }
+    }
+
+    setSaving(true);
+    setError(null);
+    try {
+      await onSave({
+        balanceMinor,
+        currency,
+        paymentDueDay,
+        statementCloseDay,
+        productLabel: isCredit
+          ? productLabel.trim() || null
+          : undefined,
+      });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Dialog open onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-md">
+        <form onSubmit={(e) => void submit(e)}>
+          <DialogHeader>
+            <DialogTitle>
+              {isCredit ? `Deuda a la fecha · ${title}` : `Saldo de ${title}`}
+            </DialogTitle>
+            <DialogDescription>
+              {isCredit
+                ? "Lo que debes hoy en la tarjeta. El corte y el pago no son lo mismo."
+                : "Declara cuánto hay hoy. No hace falta un extracto."}
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="mt-4 flex flex-col gap-4">
+            {currencyEditable && (
+              <div className="flex flex-col gap-2">
+                <Label>Moneda</Label>
+                <div className="flex gap-2">
+                  {CURRENCIES.map((c) => (
+                    <button
+                      key={c}
+                      type="button"
+                      onClick={() => setCurrency(c)}
+                      className={`rounded-xl border px-3 py-1.5 text-sm transition-colors ${
+                        currency === c
+                          ? "border-primary/40 bg-primary/5 font-medium text-foreground"
+                          : "border-border bg-background text-muted-foreground hover:bg-card"
+                      }`}
+                    >
+                      {c}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="flex flex-col gap-2">
+              <Label htmlFor="declared-balance">
+                {isCredit
+                  ? `Deuda a la fecha (${currency})`
+                  : `Monto${!currencyEditable ? ` (${currency})` : ""}`}
+              </Label>
+              <Input
+                id="declared-balance"
+                value={amountRaw}
+                onChange={(e) => setAmountRaw(e.target.value)}
+                placeholder={currency === "COP" ? "2.500.000" : "81,37"}
+                autoFocus
+                inputMode="decimal"
+              />
+            </div>
+
+            {isCredit && (
+              <>
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="flex flex-col gap-2">
+                    <Label htmlFor="payment-due">Próximo pago</Label>
+                    <Input
+                      id="payment-due"
+                      value={paymentDueRaw}
+                      onChange={(e) => setPaymentDueRaw(e.target.value)}
+                      placeholder="Día 1–31"
+                      inputMode="numeric"
+                    />
+                    <p className="text-[11px] text-muted-foreground">
+                      Fecha límite para no generar interés
+                    </p>
+                  </div>
+                  <div className="flex flex-col gap-2">
+                    <Label htmlFor="close-day">Fecha de corte</Label>
+                    <Input
+                      id="close-day"
+                      value={closeDayRaw}
+                      onChange={(e) => setCloseDayRaw(e.target.value)}
+                      placeholder="Día 1–31"
+                      inputMode="numeric"
+                    />
+                    <p className="text-[11px] text-muted-foreground">
+                      Cierra el ciclo del extracto
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-col gap-2">
+                  <Label htmlFor="product-label">
+                    ¿Cuál tarjeta? (opcional)
+                  </Label>
+                  <Input
+                    id="product-label"
+                    value={productLabel}
+                    onChange={(e) => setProductLabel(e.target.value)}
+                    placeholder="Visa Clásica, Amex Gold…"
+                  />
+                  <p className="text-[11px] text-muted-foreground">
+                    Con el nombre, el agente puede buscar tasas y beneficios.
+                  </p>
+                </div>
+              </>
+            )}
+
+            {error && <p className="text-sm text-destructive">{error}</p>}
+          </div>
+
+          <DialogFooter className="mt-6 gap-2 sm:gap-2">
+            {target.balanceMinor != null && (
+              <Button
+                type="button"
+                variant="ghost"
+                disabled={saving}
+                className="mr-auto text-muted-foreground"
+                onClick={() => {
+                  void (async () => {
+                    setSaving(true);
+                    try {
+                      await onSave({
+                        balanceMinor: null,
+                        currency,
+                        paymentDueDay: isCredit ? null : undefined,
+                        statementCloseDay: isCredit ? null : undefined,
+                      });
+                    } finally {
+                      setSaving(false);
+                    }
+                  })();
+                }}
+              >
+                {isCredit ? "Borrar deuda" : "Borrar saldo"}
+              </Button>
+            )}
+            <Button
+              type="button"
+              variant="outline"
+              disabled={saving}
+              onClick={() => onOpenChange(false)}
+            >
+              Cancelar
+            </Button>
+            <Button type="submit" disabled={saving}>
+              Guardar
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
   );
 }
