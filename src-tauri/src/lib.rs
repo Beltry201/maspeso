@@ -53,6 +53,54 @@ pub fn run() {
             sql: include_str!("../migrations/008_obligation_satisfied.sql"),
             kind: MigrationKind::Up,
         },
+        Migration {
+            version: 9,
+            description: "instrument_balance",
+            sql: include_str!("../migrations/009_instrument_balance.sql"),
+            kind: MigrationKind::Up,
+        },
+        Migration {
+            version: 10,
+            description: "debt_payments",
+            sql: include_str!("../migrations/010_debt_payments.sql"),
+            kind: MigrationKind::Up,
+        },
+        Migration {
+            version: 11,
+            description: "analytics",
+            sql: include_str!("../migrations/011_analytics.sql"),
+            kind: MigrationKind::Up,
+        },
+        Migration {
+            version: 12,
+            description: "income_kind",
+            sql: include_str!("../migrations/012_income_kind.sql"),
+            kind: MigrationKind::Up,
+        },
+        Migration {
+            version: 13,
+            description: "income_due_day",
+            sql: include_str!("../migrations/013_income_due_day.sql"),
+            kind: MigrationKind::Up,
+        },
+        Migration {
+            version: 14,
+            description: "profile_persona",
+            sql: include_str!("../migrations/014_profile_persona.sql"),
+            kind: MigrationKind::Up,
+        },
+        Migration {
+            version: 15,
+            description: "credit_instrument",
+            sql: include_str!("../migrations/015_credit_instrument.sql"),
+            kind: MigrationKind::Up,
+        },
+        Migration {
+            version: 16,
+            description: "debt_instrument",
+            sql: include_str!("../migrations/016_debt_instrument.sql"),
+            kind: MigrationKind::Up,
+        },
     ];
 
     tauri::Builder::default()

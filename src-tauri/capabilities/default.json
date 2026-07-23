@@ -11,6 +11,7 @@
     "biometry:default",
     "fs:default",
     "fs:allow-appdata-write-recursive",
+    "fs:allow-remove",
     {
       "identifier": "http:default",
       "allow": [
