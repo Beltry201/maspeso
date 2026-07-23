@@ -30,7 +30,7 @@ export async function jsonCompletion(
   const llm = resolveActiveLlm();
   if (!llm) {
     throw new Error(
-      "No hay modelo listo. Conecta una API key en Conexiones.",
+      "No hay modelo listo. Conecta una API key en Ajustes → Conexiones.",
     );
   }
 

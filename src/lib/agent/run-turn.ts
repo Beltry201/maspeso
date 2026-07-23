@@ -1,9 +1,16 @@
 import type { ChatMessage } from "../onboarding";
 import type { Recommendation } from "../types";
+import { track } from "../analytics";
+import { loadProfile } from "../ledger";
+import {
+  attachmentsAsText,
+  toStoredAttachment,
+  type AgentAttachment,
+} from "./attachments";
 import { streamChatWithTools } from "./client";
 import { hasUsableLlm, loadSelectedModel, resolveActiveLlm } from "./models";
 import type { PendingChange } from "./mutations";
-import type { ChatCompletionMessage } from "./openai";
+import type { ChatCompletionMessage, ContentPart } from "./openai";
 import { listOpenRecommendations } from "./recommendations";
 import { buildSystemPrompt } from "./system-prompt";
 import { AGENT_TOOLS, executeTool } from "./tools";
@@ -36,8 +43,15 @@ function assistantMsg(
   };
 }
 
-function userMsg(body: string): ChatMessage {
-  return { id: crypto.randomUUID(), role: "user", body };
+function userMsg(body: string, meta?: ChatMessage["meta"]): ChatMessage {
+  return { id: crypto.randomUUID(), role: "user", body, meta };
+}
+
+/** Cuerpo de un mensaje pasado + texto de sus adjuntos (capado) para el LLM. */
+function historyContent(m: ChatMessage): string {
+  const attachments = m.meta?.attachments;
+  if (!attachments || attachments.length === 0) return m.body;
+  return m.body + attachmentsAsText(attachments, { forHistory: true });
 }
 
 /** Turno libre del agente con streaming + propuestas de mutación. */
@@ -45,15 +59,22 @@ export async function runAgentTurn(input: {
   userText: string;
   conversationId: string | null;
   recentMessages: ChatMessage[];
+  attachments?: AgentAttachment[];
   handlers?: AgentTurnHandlers;
 }): Promise<AgentTurnResult> {
-  const userReply = userMsg(input.userText);
+  const attachments = input.attachments ?? [];
+  const userReply = userMsg(
+    input.userText,
+    attachments.length > 0
+      ? { attachments: attachments.map(toStoredAttachment) }
+      : undefined,
+  );
   input.handlers?.onUserMessage?.(userReply);
 
   if (!hasUsableLlm()) {
     const sel = loadSelectedModel();
     const fail = assistantMsg(
-      `Para usar ${sel.provider === "xai" ? "Grok" : sel.provider === "anthropic" ? "Claude" : "este modelo"} necesito la API key. Ábrela en Conexiones, guárdala, y vuelve a preguntarme.`,
+      `Para usar ${sel.provider === "xai" ? "Grok" : sel.provider === "anthropic" ? "Claude" : "este modelo"} necesito la API key. Ábrela en Ajustes → Conexiones, guárdala, y vuelve a preguntarme.`,
     );
     input.handlers?.onAssistantStart?.(fail);
     return {
@@ -68,13 +89,31 @@ export async function runAgentTurn(input: {
   const placeholder = assistantMsg("", undefined, assistantId);
   input.handlers?.onAssistantStart?.(placeholder);
 
+  const profile = await loadProfile().catch(() => null);
+
+  // Turno actual: texto + texto extraído de adjuntos; fotos/escaneados como imagen.
+  const turnText = input.userText + attachmentsAsText(attachments);
+  const images = attachments.flatMap((a) => a.images ?? []);
+  const turnContent: string | ContentPart[] =
+    images.length > 0
+      ? [
+          { type: "text", text: turnText },
+          ...images.map(
+            (im): ContentPart => ({
+              type: "image_url",
+              image_url: { url: `data:${im.mime};base64,${im.base64}` },
+            }),
+          ),
+        ]
+      : turnText;
+
   const history: ChatCompletionMessage[] = [
-    { role: "system", content: buildSystemPrompt() },
+    { role: "system", content: buildSystemPrompt(profile) },
     ...input.recentMessages.slice(-12).map((m) => ({
       role: m.role as "user" | "assistant",
-      content: m.body,
+      content: historyContent(m),
     })),
-    { role: "user", content: input.userText },
+    { role: "user", content: turnContent },
   ];
 
   const createdRecIds: string[] = [];
@@ -98,7 +137,9 @@ export async function runAgentTurn(input: {
 
     const toolCalls = message.tool_calls ?? [];
     if (toolCalls.length === 0) {
-      let text = (message.content ?? streamedText).trim();
+      const rawContent =
+        typeof message.content === "string" ? message.content : "";
+      let text = (rawContent || streamedText).trim();
       if (!text && pendingChanges.length > 0) {
         text =
           pendingChanges.length === 1
@@ -138,6 +179,7 @@ export async function runAgentTurn(input: {
     });
 
     for (const call of toolCalls) {
+      void track("agent.tool", { tool: call.function.name });
       const result = await executeTool(
         call.function.name,
         call.function.arguments,

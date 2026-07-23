@@ -4,9 +4,14 @@ import type { ToolDef } from "./tools";
 
 export type ChatRole = "system" | "user" | "assistant" | "tool";
 
+/** Parte multimodal (formato OpenAI); Anthropic la convierte a sus bloques. */
+export type ContentPart =
+  | { type: "text"; text: string }
+  | { type: "image_url"; image_url: { url: string } };
+
 export type ChatCompletionMessage = {
   role: ChatRole;
-  content: string | null;
+  content: string | ContentPart[] | null;
   tool_calls?: ToolCall[];
   tool_call_id?: string;
   name?: string;

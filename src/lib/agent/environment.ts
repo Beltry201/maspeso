@@ -254,7 +254,7 @@ export async function webSearch(query: string): Promise<{
 }> {
   if (!isConnectionConfigured("tavily")) {
     throw new Error(
-      "Búsqueda web sin configurar. Pide al usuario conectar Tavily en Conexiones → Integraciones (key gratis en tavily.com).",
+      "Búsqueda web sin configurar. Pide al usuario conectar Tavily en Ajustes → Integraciones (key gratis en tavily.com).",
     );
   }
   const { apiKey } = getConnectionSecrets("tavily");

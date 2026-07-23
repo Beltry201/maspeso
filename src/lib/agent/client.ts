@@ -12,7 +12,7 @@ export async function streamChatWithTools(input: {
   const llm = resolveActiveLlm();
   if (!llm) {
     throw new Error(
-      "No hay modelo listo. Conecta una API key en Conexiones y elige un modelo.",
+      "No hay modelo listo. Conecta una API key en Ajustes → Conexiones y elige un modelo.",
     );
   }
 

@@ -1,13 +1,17 @@
 import { loadCashflowSnapshot } from "../cashflow";
+import { formatDebtFreeMonth, projectDebtFree } from "../debt-free";
+import { listBankAccounts } from "../import/accounts";
 import { formatMoney } from "../money";
 import { computeMoneyPicture } from "../money-picture";
 import {
   listActiveDebts,
   listActiveIncome,
   listActiveSubscriptions,
+  listDebtPayments,
   listGoals,
   loadLedgerSnapshot,
 } from "../ledger";
+import { findDebt } from "./mutations";
 import type { RecommendationType } from "../types";
 import {
   calculate,
@@ -36,10 +40,14 @@ export type ToolDef = {
 
 const MUTATION_OP_ENUM = [
   "update_income",
+  "create_income",
+  "archive_income",
   "update_cash",
   "create_debt",
   "update_debt",
   "archive_debt",
+  "add_debt_payment",
+  "add_past_installments",
   "create_subscription",
   "update_subscription",
   "deactivate_subscription",
@@ -48,6 +56,7 @@ const MUTATION_OP_ENUM = [
   "set_goal_plan",
   "add_contribution",
   "set_goal_status",
+  "set_instrument_balance",
 ] as const;
 
 export const AGENT_TOOLS: ToolDef[] = [
@@ -73,8 +82,37 @@ export const AGENT_TOOLS: ToolDef[] = [
     type: "function",
     function: {
       name: "listDebts",
-      description: "Lista deudas activas (saldo, cuota mínima, tipo).",
+      description:
+        "Lista deudas activas: saldo actual, saldo original, cuotas pagadas (count + total), cuota mínima, tipo. Usa listDebtPayments para el historial de una deuda.",
       parameters: { type: "object", properties: {}, additionalProperties: false },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "getDebtFreeProjection",
+      description:
+        "Fecha 'libre de deudas' a ritmo de cuotas actuales — el MISMO número que ve el usuario en la Foto. Cada deuda se proyecta en su propia moneda (saldo, cuota mínima, tasa de interestNote); la fecha es el máximo. Úsala SIEMPRE que se hable de cuándo quedar libre de deudas o de adelantar la fecha; no recalcules a mano. Si status=incomplete, captura lo que falta (una deuda a la vez) con update_debt.",
+      parameters: { type: "object", properties: {}, additionalProperties: false },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "listDebtPayments",
+      description:
+        "Historial de cuotas pagadas de UNA deuda (periodMonth, monto, fecha). Pasa el id de listDebts.",
+      parameters: {
+        type: "object",
+        properties: {
+          debtId: {
+            type: "string",
+            description: "id de la deuda (o su nombre exacto).",
+          },
+        },
+        required: ["debtId"],
+        additionalProperties: false,
+      },
     },
   },
   {
@@ -90,7 +128,8 @@ export const AGENT_TOOLS: ToolDef[] = [
     type: "function",
     function: {
       name: "listIncome",
-      description: "Lista ingresos activos.",
+      description:
+        "Lista ingresos activos (streams del plan: salario, freelance, activos, etc.). certainty certain/likely cuentan para libre; variable es upside.",
       parameters: { type: "object", properties: {}, additionalProperties: false },
     },
   },
@@ -100,6 +139,15 @@ export const AGENT_TOOLS: ToolDef[] = [
       name: "listGoals",
       description:
         "Lista metas (target, ahorrado, restante, plan mensual, deadline, status).",
+      parameters: { type: "object", properties: {}, additionalProperties: false },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "listAccounts",
+      description:
+        "Lista cuentas de banco con instrumentos (débito/crédito/wallet). Débito/wallet: balanceMinor = liquidez. Crédito: balanceMinor = deuda a la fecha (NO liquidez); incluye paymentDueDay (día de pago para no generar interés), statementCloseDay (día de corte del extracto — distinto del pago), productLabel y productContext (ficha de la tarjeta). Actualiza con set_instrument_balance.",
       parameters: { type: "object", properties: {}, additionalProperties: false },
     },
   },
@@ -163,13 +211,14 @@ export const AGENT_TOOLS: ToolDef[] = [
     function: {
       name: "webSearch",
       description:
-        "Busca en internet (Tavily) cuando necesites info externa: precios de vuelos/arriendos, noticias económicas, qué es X entidad, etc. Requiere key de Tavily en Conexiones; si falta, dile al usuario cómo conectarla.",
+        "Busca en internet (Tavily). Úsala para: identificar una tarjeta de crédito (tasas EA/EM, cuota de manejo, beneficios, cashback, franquicia), precios de vuelos/arriendos, noticias. Requiere Tavily en Ajustes → Integraciones.",
       parameters: {
         type: "object",
         properties: {
           query: {
             type: "string",
-            description: "Búsqueda concreta, ej. 'precio vuelo Bogotá Ciudad de México junio 2026'",
+            description:
+              "Búsqueda concreta, ej. 'tarjeta Visa Clásica Bancolombia tasa de interés beneficios 2026 Colombia'",
           },
         },
         required: ["query"],
@@ -237,7 +286,7 @@ export const AGENT_TOOLS: ToolDef[] = [
     function: {
       name: "proposeChange",
       description:
-        "Propone un cambio al ledger LOCAL. NO lo aplica: el usuario debe confirmar con Aplicar. Úsalo cuando el usuario pida cambiar datos o cuando tu razonamiento sugiera un cambio concreto (ingreso/liquidez, deudas, suscripciones, metas). Montos: COP en pesos enteros (2500000 = $2.500.000); USD/MXN en centavos (150050 = US$1.500,50). Incluye currency cuando no sea COP. Antes de USD/MXN llama getExchangeRates y cita la tasa.",
+        "Propone un cambio al ledger LOCAL. NO lo aplica: el usuario debe confirmar con Aplicar. Úsalo cuando el usuario pida cambiar datos o cuando tu razonamiento sugiera un cambio concreto (ingreso/liquidez, deudas, suscripciones, metas). Montos: COP en pesos enteros (2500000 = $2.500.000); USD/MXN en centavos (150050 = US$1.500,50). Incluye currency cuando no sea COP. set_instrument_balance: balanceMinor en la moneda de la cuenta; en crédito es deuda a la fecha + paymentDueDay + statementCloseDay + productLabel/productContext. NUNCA pases el equivalente COP como si fuera MXN/USD; si pasas COP usa currency:COP.",
       parameters: {
         type: "object",
         properties: {
@@ -254,14 +303,79 @@ export const AGENT_TOOLS: ToolDef[] = [
               label: { type: "string" },
               amountMinor: { type: ["number", "null"] },
               balanceMinor: { type: "number" },
+              originalBalanceMinor: {
+                type: ["number", "null"],
+                description:
+                  "Saldo original al abrir la deuda (create_debt / update_debt).",
+              },
               minPaymentMinor: { type: ["number", "null"] },
+              periodMonth: {
+                type: "string",
+                description: "YYYY-MM de la cuota (add_debt_payment).",
+              },
+              applyToBalance: {
+                type: "boolean",
+                description:
+                  "Si true, resta amountMinor del saldo actual (add_debt_payment).",
+              },
+              count: {
+                type: "number",
+                description: "N cuotas históricas (add_past_installments).",
+              },
+              lastPeriodMonth: {
+                type: "string",
+                description:
+                  "YYYY-MM de la última cuota histórica (add_past_installments).",
+              },
               frequency: {
                 type: "string",
                 enum: ["weekly", "biweekly", "monthly", "irregular"],
               },
               kind: {
                 type: "string",
-                enum: ["credit_card", "student", "consumer", "other"],
+                description:
+                  "Deuda: credit_card|student|consumer|other. Ingreso: salary|freelance|assets|bonus|other.",
+                enum: [
+                  "credit_card",
+                  "student",
+                  "consumer",
+                  "other",
+                  "salary",
+                  "freelance",
+                  "assets",
+                  "bonus",
+                ],
+              },
+              certainty: {
+                type: "string",
+                description:
+                  "Ingreso: certain (fijo) | likely (bastante seguro) | variable (upside, no cuenta en libre).",
+                enum: ["certain", "likely", "variable"],
+              },
+              dueDay: {
+                type: ["number", "null"],
+                description:
+                  "Día del mes 1–31 (deuda: pago; ingreso: día en que entra).",
+              },
+              paymentDueDay: {
+                type: ["number", "null"],
+                description:
+                  "Crédito: día 1–31 del próximo pago para no generar interés (set_instrument_balance).",
+              },
+              statementCloseDay: {
+                type: ["number", "null"],
+                description:
+                  "Crédito: día 1–31 de corte del extracto — distinto del pago (set_instrument_balance).",
+              },
+              productLabel: {
+                type: ["string", "null"],
+                description:
+                  "Nombre comercial de la tarjeta (ej. Visa Clásica Bancolombia).",
+              },
+              productContext: {
+                type: ["string", "null"],
+                description:
+                  "Resumen de tasas, beneficios y contexto del producto (tras webSearch).",
               },
               cycle: {
                 type: "string",
@@ -377,17 +491,19 @@ export async function executeTool(
     case "getMoneyPicture": {
       const snap = await loadLedgerSnapshot();
       const picture = computeMoneyPicture(snap);
+      const base = picture.baseCurrency;
       return {
         ok: true,
         data: {
+          baseCurrency: base,
           freeThisMonth:
             picture.freeThisMonthCop == null
               ? null
-              : formatMoney(picture.freeThisMonthCop, "COP"),
+              : formatMoney(picture.freeThisMonthCop, base),
           freeThisMonthCop: picture.freeThisMonthCop,
-          incomeMonth: formatMoney(picture.incomeMonthCop, "COP"),
+          incomeMonth: formatMoney(picture.incomeMonthCop, base),
           incomeMonthCop: picture.incomeMonthCop,
-          obligationsMonth: formatMoney(picture.obligationsMonthCop, "COP"),
+          obligationsMonth: formatMoney(picture.obligationsMonthCop, base),
           obligationsMonthCop: picture.obligationsMonthCop,
           runwayMonths: picture.runwayMonths,
           runwayIncomplete: picture.runwayIncomplete,
@@ -399,10 +515,29 @@ export async function executeTool(
                   snap.profile.cashOnHandCurrency,
                 )
               : null,
+          liquidity: {
+            totalCop:
+              picture.liquidity.totalCopMinor == null
+                ? null
+                : formatMoney(picture.liquidity.totalCopMinor, base),
+            totalCopMinor: picture.liquidity.totalCopMinor,
+            accounts: picture.liquidity.accounts.map((a) => ({
+              instrumentId: a.instrumentId,
+              name: `${a.institution} · ${a.label}`,
+              currency: a.currency,
+              balance:
+                a.balanceMinor == null
+                  ? null
+                  : formatMoney(a.balanceMinor, a.currency),
+              balanceMinor: a.balanceMinor,
+              balanceUpdatedAt: a.balanceUpdatedAt,
+            })),
+            unknownBalances: picture.liquidity.unknownBalances,
+          },
           upcoming: picture.upcoming.map((o) => ({
             label: o.label,
             kind: o.kind,
-            amount: formatMoney(o.amountMinorCop, "COP"),
+            amount: formatMoney(o.amountMinorCop, base),
             due: o.dueLabel,
           })),
           heroGoal: picture.heroGoal
@@ -421,7 +556,10 @@ export async function executeTool(
                 planMonthly:
                   picture.heroGoal.planMonthlyMinor == null
                     ? null
-                    : formatMoney(picture.heroGoal.planMonthlyMinor, "COP"),
+                    : formatMoney(
+                        picture.heroGoal.planMonthlyMinor,
+                        picture.heroGoal.currency,
+                      ),
                 deadline: picture.heroGoal.deadline,
               }
             : null,
@@ -434,7 +572,7 @@ export async function executeTool(
             planMonthly:
               g.planMonthlyMinor == null
                 ? null
-                : formatMoney(g.planMonthlyMinor, "COP"),
+                : formatMoney(g.planMonthlyMinor, g.currency),
             deadline: g.deadline,
           })),
           activeGoalsCount: picture.activeGoals.length,
@@ -453,6 +591,17 @@ export async function executeTool(
           kind: d.kind,
           balance: formatMoney(d.balanceMinor, d.currency),
           balanceMinor: d.balanceMinor,
+          originalBalance:
+            d.originalBalanceMinor == null
+              ? null
+              : formatMoney(d.originalBalanceMinor, d.currency),
+          originalBalanceMinor: d.originalBalanceMinor,
+          paymentsCount: d.paymentsCount,
+          paidTotal:
+            d.paidTotalMinor > 0
+              ? formatMoney(d.paidTotalMinor, d.currency)
+              : null,
+          paidTotalMinor: d.paidTotalMinor,
           currency: d.currency,
           minPayment:
             d.minPaymentMinor == null
@@ -461,7 +610,61 @@ export async function executeTool(
           minPaymentMinor: d.minPaymentMinor,
           dueDay: d.dueDay,
           interestNote: d.interestNote,
+          satisfiedThisMonth: d.satisfiedMonth != null,
         })),
+      };
+    }
+    case "getDebtFreeProjection": {
+      const debts = await listActiveDebts();
+      const projection = projectDebtFree(debts);
+      if (projection.status === "ok") {
+        return {
+          ok: true,
+          data: {
+            status: "ok",
+            months: projection.months,
+            month: projection.month,
+            monthLabel: formatDebtFreeMonth(projection.month),
+            assumption:
+              "Ritmo actual: cada deuda paga solo su cuota mínima/fija, en su propia moneda. Abonos extra adelantan la fecha.",
+            perDebt: projection.perDebt,
+          },
+        };
+      }
+      return { ok: true, data: projection };
+    }
+    case "listDebtPayments": {
+      const ref =
+        typeof args.debtId === "string" ? args.debtId.trim() : "";
+      if (!ref) return { ok: false, error: "debtId es obligatorio" };
+      const debt = await findDebt(ref);
+      if (!debt) {
+        return {
+          ok: false,
+          error: "Deuda no encontrada. Usa id o nombre de listDebts.",
+        };
+      }
+      const payments = await listDebtPayments(debt.id);
+      return {
+        ok: true,
+        data: {
+          debtId: debt.id,
+          label: debt.label,
+          paymentsCount: payments.length,
+          payments: payments.map((p) => ({
+            id: p.id,
+            periodMonth: p.periodMonth,
+            paidAt: p.paidAt,
+            amount:
+              p.amountMinor == null
+                ? null
+                : formatMoney(p.amountMinor, p.currency),
+            amountMinor: p.amountMinor,
+            currency: p.currency,
+            note: p.note,
+            source: p.source,
+          })),
+        },
       };
     }
     case "listSubscriptions": {
@@ -485,11 +688,13 @@ export async function executeTool(
         data: incomes.map((i) => ({
           id: i.id,
           label: i.label,
+          kind: i.kind,
           amount: formatMoney(i.amountMinor, i.currency),
           amountMinor: i.amountMinor,
           currency: i.currency,
           frequency: i.frequency,
           certainty: i.certainty,
+          dueDay: i.dueDay,
         })),
       };
     }
@@ -509,10 +714,40 @@ export async function executeTool(
           planMonthly:
             g.planMonthlyMinor == null
               ? null
-              : formatMoney(g.planMonthlyMinor, "COP"),
+              : formatMoney(g.planMonthlyMinor, g.currency),
           planMonthlyMinor: g.planMonthlyMinor,
           deadline: g.deadline,
           status: g.status,
+        })),
+      };
+    }
+    case "listAccounts": {
+      const accounts = await listBankAccounts();
+      return {
+        ok: true,
+        data: accounts.map((a) => ({
+          id: a.id,
+          institution: a.institution,
+          label: a.label,
+          currency: a.currency,
+          instruments: a.instruments.map((i) => ({
+            id: i.id,
+            kind: i.kind,
+            label: i.label,
+            last4: i.last4,
+            balance:
+              i.balanceMinor == null
+                ? null
+                : formatMoney(i.balanceMinor, a.currency),
+            balanceMinor: i.balanceMinor,
+            balanceUpdatedAt: i.balanceUpdatedAt,
+            countsAsLiquidity: i.kind !== "credit",
+            debtToDate: i.kind === "credit",
+            paymentDueDay: i.paymentDueDay,
+            statementCloseDay: i.statementCloseDay,
+            productLabel: i.productLabel,
+            productContext: i.productContext,
+          })),
         })),
       };
     }

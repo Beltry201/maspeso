@@ -6,6 +6,10 @@ import type { ToolDef } from "./tools";
 type AnthropicContentBlock =
   | { type: "text"; text: string }
   | {
+      type: "image";
+      source: { type: "base64"; media_type: string; data: string };
+    }
+  | {
       type: "tool_use";
       id: string;
       name: string;
@@ -40,18 +44,47 @@ export function toAnthropicMessages(messages: ChatCompletionMessage[]): {
 
   for (const m of messages) {
     if (m.role === "system") {
-      system += (system ? "\n\n" : "") + (m.content ?? "");
+      if (typeof m.content === "string") {
+        system += (system ? "\n\n" : "") + m.content;
+      }
       continue;
     }
 
     if (m.role === "user") {
-      out.push({ role: "user", content: m.content ?? "" });
+      if (Array.isArray(m.content)) {
+        const blocks: AnthropicContentBlock[] = [];
+        for (const part of m.content) {
+          if (part.type === "text") {
+            blocks.push({ type: "text", text: part.text });
+          } else {
+            // data URL (data:mime;base64,...) → bloque base64 de Anthropic.
+            const match = part.image_url.url.match(
+              /^data:([^;]+);base64,(.+)$/,
+            );
+            if (match) {
+              blocks.push({
+                type: "image",
+                source: {
+                  type: "base64",
+                  media_type: match[1]!,
+                  data: match[2]!,
+                },
+              });
+            }
+          }
+        }
+        out.push({ role: "user", content: blocks });
+      } else {
+        out.push({ role: "user", content: m.content ?? "" });
+      }
       continue;
     }
 
     if (m.role === "assistant") {
       const blocks: AnthropicContentBlock[] = [];
-      if (m.content) blocks.push({ type: "text", text: m.content });
+      if (typeof m.content === "string" && m.content) {
+        blocks.push({ type: "text", text: m.content });
+      }
       for (const call of m.tool_calls ?? []) {
         let input: Record<string, unknown> = {};
         try {
@@ -78,7 +111,7 @@ export function toAnthropicMessages(messages: ChatCompletionMessage[]): {
       const block: AnthropicContentBlock = {
         type: "tool_result",
         tool_use_id: m.tool_call_id ?? "",
-        content: m.content ?? "",
+        content: typeof m.content === "string" ? m.content : "",
       };
       const last = out[out.length - 1];
       if (last?.role === "user" && Array.isArray(last.content)) {
