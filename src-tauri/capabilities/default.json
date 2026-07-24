@@ -9,6 +9,7 @@
     "sql:default",
     "sql:allow-execute",
     "biometry:default",
+    "notification:default",
     "fs:default",
     "fs:allow-appdata-write-recursive",
     "fs:allow-remove",

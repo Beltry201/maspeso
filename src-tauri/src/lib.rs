@@ -1,7 +1,9 @@
 use tauri_plugin_sql::{Migration, MigrationKind};
 
 mod email_imap;
+mod alerts_notify;
 
+use alerts_notify::alerts_send_os_notification;
 use email_imap::{
     email_delete_secret, email_has_secret, email_store_secret, email_sync_imap, email_test_imap,
 };
@@ -125,6 +127,30 @@ pub fn run() {
             sql: include_str!("../migrations/019_email_mailbox_instruments.sql"),
             kind: MigrationKind::Up,
         },
+        Migration {
+            version: 20,
+            description: "payment_plan",
+            sql: include_str!("../migrations/020_payment_plan.sql"),
+            kind: MigrationKind::Up,
+        },
+        Migration {
+            version: 21,
+            description: "payment_plan_priority",
+            sql: include_str!("../migrations/021_payment_plan_priority.sql"),
+            kind: MigrationKind::Up,
+        },
+        Migration {
+            version: 22,
+            description: "alerts",
+            sql: include_str!("../migrations/022_alerts.sql"),
+            kind: MigrationKind::Up,
+        },
+        Migration {
+            version: 23,
+            description: "payment_plan_living_buffer",
+            sql: include_str!("../migrations/023_payment_plan_living_buffer.sql"),
+            kind: MigrationKind::Up,
+        },
     ];
 
     tauri::Builder::default()
@@ -137,12 +163,14 @@ pub fn run() {
         .plugin(tauri_plugin_http::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_biometry::init())
+        .plugin(tauri_plugin_notification::init())
         .invoke_handler(tauri::generate_handler![
             email_store_secret,
             email_delete_secret,
             email_has_secret,
             email_test_imap,
             email_sync_imap,
+            alerts_send_os_notification,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
