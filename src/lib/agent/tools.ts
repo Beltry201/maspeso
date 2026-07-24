@@ -11,6 +11,7 @@ import {
   listGoals,
   loadLedgerSnapshot,
 } from "../ledger";
+import { loadPaymentPlanSnapshot } from "../payment-plan-load";
 import { findDebt } from "./mutations";
 import type { RecommendationType } from "../types";
 import {
@@ -58,6 +59,7 @@ const MUTATION_OP_ENUM = [
   "set_goal_status",
   "set_instrument_balance",
   "add_movement",
+  "upsert_payment_plan",
 ] as const;
 
 export const AGENT_TOOLS: ToolDef[] = [
@@ -94,6 +96,15 @@ export const AGENT_TOOLS: ToolDef[] = [
       name: "getDebtFreeProjection",
       description:
         "Fecha 'libre de deudas' a ritmo de cuotas actuales — el MISMO número que ve el usuario en la Foto. Cada deuda se proyecta en su propia moneda (saldo, cuota mínima, tasa de interestNote); la fecha es el máximo. Úsala SIEMPRE que se hable de cuándo quedar libre de deudas o de adelantar la fecha; no recalcules a mano. Si status=incomplete, captura lo que falta (una deuda a la vez) con update_debt.",
+      parameters: { type: "object", properties: {}, additionalProperties: false },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "getPaymentPlan",
+      description:
+        "Plan de pagos (vista Plan): modo vivo/fijo, priorityDebtIds (prioridad del usuario), allocations (avalanche tras prioridad), fecha libre CON estrategia, leftover. Para cambiar prioridad u orden: upsert_payment_plan con priorityDebtIds. Para subir una cuota (ej. Ángela a 150000): paymentOverrides o update_debt + upsert_payment_plan mode fixed/live para recalcular. NUNCA digas que priorizaste solo cambiando a fixed. NUNCA restes otra vez las cuotas de freeAfterObligationsCop.",
       parameters: { type: "object", properties: {}, additionalProperties: false },
     },
   },
@@ -313,7 +324,7 @@ export const AGENT_TOOLS: ToolDef[] = [
               interestNote: {
                 type: ["string", "null"],
                 description:
-                  "Deuda: tasa de interés en texto libre — '2.5% mensual', '28% EA', 'sin interés' (create_debt / update_debt). Necesaria para la fecha libre de deudas. Tarjeta que el usuario paga completa cada mes ('la dejo en 0') → 'paga el total cada mes' (no necesita cuota ni tasa).",
+                  "Deuda: tasa usable — '2.5% mensual', '28% EA', '0% mensual', 'sin interés', o interés fijo de contrato 'interés fijo 22494 en 24 meses sobre 80000' (unidades mayores). create_debt / update_debt. Necesaria para fecha libre de deudas / plan. Tarjeta que paga completa → 'paga el total cada mes'.",
               },
               periodMonth: {
                 type: "string",
@@ -388,6 +399,37 @@ export const AGENT_TOOLS: ToolDef[] = [
                 enum: ["minimum", "full", "agent"],
                 description:
                   "Crédito: cómo paga el usuario la tarjeta — minimum (cuota mínima), full (la deja en 0 cada mes), agent (el usuario quiere que TÚ sugieras cuánto pagar). set_instrument_balance.",
+              },
+              mode: {
+                type: ["string", "null"],
+                enum: ["live", "fixed"],
+                description:
+                  "upsert_payment_plan: live | fixed | null (volver a elegir). Omitir = conservar modo actual.",
+              },
+              priorityDebtIds: {
+                type: "array",
+                items: { type: "string" },
+                description:
+                  "upsert_payment_plan: ids o nombres de deudas en orden de prioridad del usuario (van ANTES del avalanche por interés). [] limpia. Ej: ['Matrícula Tec'] para atacar primero la matrícula.",
+              },
+              paymentOverrides: {
+                type: "array",
+                items: {
+                  type: "object",
+                  properties: {
+                    id: { type: "string" },
+                    amountMinor: { type: "number" },
+                    currency: { type: "string", enum: ["COP", "USD", "MXN"] },
+                  },
+                  required: ["id", "amountMinor"],
+                },
+                description:
+                  "upsert_payment_plan: sube/baja la cuota mínima de esas deudas (update_debt) y recalcula el plan. Ej: [{ id: 'Préstamo Ángela', amountMinor: 150000, currency: 'COP' }].",
+              },
+              livingBufferCop: {
+                type: ["number", "null"],
+                description:
+                  "upsert_payment_plan: COP mensuales a RESERVAR para vivir (comida, transporte, salidas) ANTES de abonos extra. null = default (mitad de lo libre). Si el usuario dice que no le queda para vivir, pregunta cuánto necesita y fíjalo aquí.",
               },
               cycle: {
                 type: "string",
@@ -659,6 +701,56 @@ export async function executeTool(
         };
       }
       return { ok: true, data: projection };
+    }
+    case "getPaymentPlan": {
+      const plan = await loadPaymentPlanSnapshot();
+      if (plan.status === "ok") {
+        return {
+          ok: true,
+          data: {
+            status: "ok",
+            mode: plan.mode,
+            lockedAt: plan.lockedAt,
+            needsRecalc: plan.needsRecalc,
+            priorityDebtIds: plan.priorityDebtIds,
+            livingBufferCop: plan.livingBufferCop,
+            livingBufferIsDefault: plan.livingBufferIsDefault,
+            attackBudgetCop: plan.attackBudgetCop,
+            incomeCop: plan.incomeCop,
+            obligationsCop: plan.obligationsCop,
+            committedGoalsCop: plan.committedGoalsCop,
+            freeAfterObligationsCop: plan.freeAfterObligationsCop,
+            freeForAttackCop: plan.freeForAttackCop,
+            leftoverCop: plan.leftoverCop,
+            note:
+              "CRITICO: getMoneyPicture.freeThisMonthCop es ANTES del plan (solo mins). leftoverCop / livingBufferCop es lo que queda PARA VIVIR tras el plan. NUNCA digas que tiene freeThisMonth libre para comida si leftoverCop es menor — cita leftoverCop. attackBudgetCop = lo que va a abonos extra. Default reserva 50% para vivir si livingBufferIsDefault.",
+            allocations: plan.allocations.map((a) => ({
+              debtId: a.debtId,
+              label: a.label,
+              amount: formatMoney(a.amountMinor, a.currency),
+              amountMinor: a.amountMinor,
+              currency: a.currency,
+              extraMinor: a.extraMinor,
+              reason: a.reasonLabel,
+              months: a.months,
+            })),
+            months: plan.months,
+            month: plan.month,
+            monthLabel: plan.monthLabel,
+            monthsSaved: plan.monthsSaved,
+            goalSuggestion: plan.goalSuggestion
+              ? {
+                  goalId: plan.goalSuggestion.goal.id,
+                  title: plan.goalSuggestion.goal.title,
+                  amountCop: plan.goalSuggestion.amountCop,
+                  amount: formatMoney(plan.goalSuggestion.amountCop, "COP"),
+                }
+              : null,
+            realDeviation: plan.realDeviation,
+          },
+        };
+      }
+      return { ok: true, data: plan };
     }
     case "listDebtPayments": {
       const ref =

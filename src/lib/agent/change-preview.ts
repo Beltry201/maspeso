@@ -691,6 +691,9 @@ export async function previewMutation(
       };
     }
 
+    case "upsert_payment_plan":
+      return null;
+
     default:
       return null;
   }

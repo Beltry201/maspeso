@@ -39,6 +39,9 @@ import {
   formatMoney,
   type FxRates,
 } from "../money";
+import {
+  hasUsableInterestNote,
+} from "../debt-free";
 import type {
   BankAccountWithInstruments,
   Currency,
@@ -52,10 +55,39 @@ import type {
   IncomeKind,
   IncomeStream,
   Instrument,
+  PaymentPlanMode,
   PaymentStrategy,
   Subscription,
   SubscriptionCycle,
 } from "../types";
+import { snapshotAllocationsForLock } from "../payment-plan";
+import { loadPaymentPlanSnapshot } from "../payment-plan-load";
+import {
+  clearPaymentPlan,
+  getPaymentPlanRow,
+  lockPaymentPlan,
+  setPaymentPlanLive,
+  setPaymentPlanLivingBuffer,
+  setPaymentPlanPriority,
+} from "../payment-plan-store";
+import { rematerializeAllPaymentSchedules } from "../alerts";
+
+const INTEREST_NOTE_HINT =
+  "interestNote no usable para el plan. Usa: '2.5% mensual', '28% EA', '0% mensual', 'sin interés', o interés fijo de contrato: 'interés fijo 22494 en 24 meses sobre 80000' (montos en unidades mayores, no centavos).";
+
+/** Valida que la nota de tasa sea usable por debt-free / plan de pagos. */
+function normalizeInterestNoteOrError(
+  note: string | null | undefined,
+): { ok: true; note: string | null | undefined } | { ok: false; error: string } {
+  if (note === undefined) return { ok: true, note: undefined };
+  if (note === null) return { ok: true, note: null };
+  const trimmed = note.trim();
+  if (!trimmed) return { ok: true, note: null };
+  if (!hasUsableInterestNote(trimmed)) {
+    return { ok: false, error: INTEREST_NOTE_HINT };
+  }
+  return { ok: true, note: trimmed };
+}
 
 /** Acción atómica sobre el ledger (Plano A). Nunca se aplica sola: requiere confirmación. */
 export type MutationAction =
@@ -202,6 +234,23 @@ export type MutationAction =
       productContext?: string | null;
       /** Crédito: cómo la paga — minimum | full (la deja en 0) | agent (sugerir monto). */
       paymentStrategy?: PaymentStrategy | null;
+    }
+  | {
+      /**
+       * Plan de pagos. mode null = volver a elegir; omitir mode conserva el actual.
+       * priorityDebtIds: orden de ataque del usuario (antes del avalanche). [] limpia.
+       * paymentOverrides: sube/baja la cuota mínima de esas deudas y recalcula el plan.
+       */
+      op: "upsert_payment_plan";
+      mode?: PaymentPlanMode | null;
+      priorityDebtIds?: string[];
+      paymentOverrides?: Array<{
+        id: string;
+        amountMinor: number;
+        currency?: Currency;
+      }>;
+      /** Reserva mensual COP para vivir; null = volver al default (50% de lo libre). */
+      livingBufferCop?: number | null;
     };
 
 export type PendingChange = {
@@ -859,6 +908,36 @@ export function describeMutation(action: MutationAction): string {
         ? `Cuenta → ${bits.join(" · ")}`
         : "Actualizar cuenta";
     }
+    case "upsert_payment_plan": {
+      const bits: string[] = [];
+      if (action.mode === "live") bits.push("modo vivo");
+      else if (action.mode === "fixed") bits.push("modo fijo");
+      else if (action.mode === null) bits.push("quitar modo");
+      if (action.priorityDebtIds) {
+        bits.push(
+          action.priorityDebtIds.length === 0
+            ? "sin prioridad manual"
+            : `prioridad: ${action.priorityDebtIds.join(", ")}`,
+        );
+      }
+      if (action.paymentOverrides?.length) {
+        bits.push(
+          `cuotas: ${action.paymentOverrides
+            .map((o) => formatMoney(o.amountMinor, o.currency ?? "COP"))
+            .join(", ")}`,
+        );
+      }
+      if (action.livingBufferCop !== undefined) {
+        bits.push(
+          action.livingBufferCop == null
+            ? "reserva vivir: default"
+            : `reserva vivir: ${formatMoney(action.livingBufferCop, "COP")}`,
+        );
+      }
+      return bits.length
+        ? `Plan de pagos → ${bits.join(" · ")}`
+        : "Actualizar plan de pagos";
+    }
   }
 }
 
@@ -942,6 +1021,8 @@ export async function applyMutation(
         if (!act.label.trim() || act.balanceMinor <= 0) {
           return { ok: false, error: "Deuda incompleta" };
         }
+        const noteNorm = normalizeInterestNoteOrError(act.interestNote);
+        if (!noteNorm.ok) return noteNorm;
         const debt = await createDebt({
           label: act.label.trim(),
           kind: act.kind ?? "consumer",
@@ -949,7 +1030,7 @@ export async function applyMutation(
           currency: act.currency ?? "COP",
           minPaymentMinor: act.minPaymentMinor ?? null,
           originalBalanceMinor: act.originalBalanceMinor ?? null,
-          interestNote: act.interestNote ?? null,
+          interestNote: noteNorm.note ?? null,
           dueDay: act.dueDay ?? null,
         });
         return {
@@ -960,13 +1041,15 @@ export async function applyMutation(
       case "update_debt": {
         const current = await getDebt(act.id);
         if (!current) return { ok: false, error: "Deuda no encontrada" };
+        const noteNorm = normalizeInterestNoteOrError(act.interestNote);
+        if (!noteNorm.ok) return noteNorm;
         await updateDebt(act.id, {
           label: act.label,
           balanceMinor: act.balanceMinor,
           originalBalanceMinor: act.originalBalanceMinor,
           minPaymentMinor: act.minPaymentMinor,
           currency: act.currency,
-          interestNote: act.interestNote,
+          interestNote: noteNorm.note,
           dueDay: act.dueDay,
         });
         const shown = act.label ?? current.label;
@@ -1241,6 +1324,116 @@ export async function applyMutation(
         return {
           ok: true,
           message: `${name}: ${bits.join(" · ")}.`,
+        };
+      }
+      case "upsert_payment_plan": {
+        if (act.mode === null) {
+          await clearPaymentPlan();
+          await rematerializeAllPaymentSchedules().catch(() => undefined);
+          return {
+            ok: true,
+            message: "Plan de pagos: vuelve a elegir vivo o fijo.",
+          };
+        }
+
+        // 1) Overrides de cuota → update_debt minPayment (verdad del ledger).
+        if (act.paymentOverrides?.length) {
+          for (const o of act.paymentOverrides) {
+            const debt = await findDebt(o.id);
+            if (!debt) {
+              const names = (await listActiveDebts())
+                .map((d) => d.label)
+                .join(", ");
+              return {
+                ok: false,
+                error: names
+                  ? `Deuda "${o.id}" no encontrada. Activas: ${names}.`
+                  : "No hay deudas activas.",
+              };
+            }
+            if (o.amountMinor <= 0) {
+              return { ok: false, error: "Cuota del plan debe ser > 0" };
+            }
+            await updateDebt(debt.id, {
+              minPaymentMinor: o.amountMinor,
+              currency: o.currency ?? debt.currency,
+            });
+          }
+        }
+
+        // 2) Prioridad de ataque (antes del avalanche).
+        if (act.priorityDebtIds !== undefined) {
+          const resolved: string[] = [];
+          for (const ref of act.priorityDebtIds) {
+            const debt = await findDebt(ref);
+            if (!debt) {
+              const names = (await listActiveDebts())
+                .map((d) => d.label)
+                .join(", ");
+              return {
+                ok: false,
+                error: names
+                  ? `Deuda "${ref}" no encontrada para prioridad. Activas: ${names}.`
+                  : "No hay deudas activas.",
+              };
+            }
+            if (!resolved.includes(debt.id)) resolved.push(debt.id);
+          }
+          await setPaymentPlanPriority(resolved);
+        }
+
+        if (act.livingBufferCop !== undefined) {
+          if (
+            act.livingBufferCop != null &&
+            (!Number.isFinite(act.livingBufferCop) || act.livingBufferCop < 0)
+          ) {
+            return { ok: false, error: "livingBufferCop inválido" };
+          }
+          await setPaymentPlanLivingBuffer(act.livingBufferCop);
+        }
+
+        const current = await getPaymentPlanRow();
+        const mode = act.mode ?? current.mode ?? "live";
+
+        if (mode === "live") {
+          await setPaymentPlanLive();
+          const live = await loadPaymentPlanSnapshot();
+          await rematerializeAllPaymentSchedules().catch(() => undefined);
+          if (live.status === "ok") {
+            const top = live.allocations[0]?.label ?? "tus deudas";
+            return {
+              ok: true,
+              message: `Plan vivo: primero ${top}. Libre de deudas en ${live.monthLabel}.`,
+            };
+          }
+          return {
+            ok: true,
+            message: "Plan de pagos en modo vivo: se recalcula solo.",
+          };
+        }
+
+        // fixed: recalcular con prioridad/cuotas actuales y congelar
+        await setPaymentPlanLive();
+        const live = await loadPaymentPlanSnapshot();
+        if (live.status !== "ok") {
+          return {
+            ok: false,
+            error:
+              live.status === "incomplete"
+                ? "Faltan cuota/tasa para fijar el plan"
+                : live.status === "no_income"
+                  ? "Falta ingreso para fijar el plan"
+                  : live.status === "no_debts"
+                    ? "No hay deudas para fijar el plan"
+                    : "No se puede fijar el plan ahora",
+          };
+        }
+        await lockPaymentPlan(snapshotAllocationsForLock(live));
+        await rematerializeAllPaymentSchedules().catch(() => undefined);
+        const top = live.allocations[0]?.label ?? "tus deudas";
+        return {
+          ok: true,
+          message: `Plan fijo: primero ${top}. Libre de deudas en ${live.monthLabel} (${live.months} meses).`,
         };
       }
     }
@@ -1707,6 +1900,66 @@ export function parseMutationAction(
         productContext,
         paymentStrategy,
       };
+    }
+    case "upsert_payment_plan": {
+      const mode =
+        raw.mode === null
+          ? null
+          : raw.mode === "live" || raw.mode === "fixed"
+            ? (raw.mode as PaymentPlanMode)
+            : undefined;
+
+      let priorityDebtIds: string[] | undefined;
+      if (Array.isArray(raw.priorityDebtIds)) {
+        priorityDebtIds = raw.priorityDebtIds
+          .filter((x): x is string => typeof x === "string")
+          .map((x) => x.trim())
+          .filter(Boolean);
+      } else if (raw.priorityDebtIds === null) {
+        priorityDebtIds = [];
+      }
+
+      let paymentOverrides:
+        | Array<{ id: string; amountMinor: number; currency?: Currency }>
+        | undefined;
+      if (Array.isArray(raw.paymentOverrides)) {
+        paymentOverrides = [];
+        for (const item of raw.paymentOverrides) {
+          if (!item || typeof item !== "object") continue;
+          const row = item as Record<string, unknown>;
+          const id =
+            typeof row.id === "string"
+              ? row.id.trim()
+              : typeof row.debtId === "string"
+                ? row.debtId.trim()
+                : "";
+          const amountMinor = num(row.amountMinor);
+          if (!id || amountMinor == null || amountMinor <= 0) continue;
+          const currency =
+            typeof row.currency === "string" && CURRENCY.has(row.currency)
+              ? (row.currency as Currency)
+              : undefined;
+          paymentOverrides.push({ id, amountMinor, currency });
+        }
+        if (paymentOverrides.length === 0) paymentOverrides = undefined;
+      }
+
+      let livingBufferCop: number | null | undefined;
+      if (raw.livingBufferCop === null) livingBufferCop = null;
+      else if (raw.livingBufferCop !== undefined) {
+        const n = num(raw.livingBufferCop);
+        if (n != null && n >= 0) livingBufferCop = n;
+      }
+
+      if (
+        mode === undefined &&
+        priorityDebtIds === undefined &&
+        paymentOverrides === undefined &&
+        livingBufferCop === undefined
+      ) {
+        return null;
+      }
+      return { op, mode, priorityDebtIds, paymentOverrides, livingBufferCop };
     }
     default:
       return null;
