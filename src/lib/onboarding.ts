@@ -1,7 +1,9 @@
 import type { PendingChange } from "./agent/mutations";
+import { hasUsableLlm } from "./agent/models";
 import {
   archiveDebt,
   createDebt,
+  createGoal,
   createIncome,
   createSubscription,
   deactivateSubscription,
@@ -9,14 +11,16 @@ import {
   getSubscription,
   listActiveDebts,
   listActiveSubscriptions,
+  loadProfile,
   updateCashOnHand,
   updateDebt,
   updatePrimaryIncome,
+  updateProfilePersona,
   updateSubscription,
 } from "./ledger";
 import { formatMoney } from "./money";
 import { parseAmountToMinor } from "./parse-amount";
-import type { DebtKind, IncomeFrequency } from "./types";
+import type { AgentTone, DebtKind, IncomeFrequency } from "./types";
 
 export type ChatRole = "assistant" | "user";
 
@@ -42,6 +46,11 @@ export type ChatMessage = {
 export type Chip = { id: string; label: string; value: string };
 
 export type OnboardingStep =
+  | "persona_name"
+  | "persona_tone"
+  | "persona_intention"
+  | "llm_ask"
+  | "llm_wait"
   | "income_amount"
   | "income_frequency"
   | "debt_ask"
@@ -55,6 +64,12 @@ export type OnboardingStep =
   | "sub_amount"
   | "sub_another"
   | "cash_ask"
+  | "goal_ask"
+  | "goal_title"
+  | "goal_amount"
+  | "goal_deadline"
+  | "movement_ask"
+  | "movement_wait"
   | "menu"
   | "edit_income"
   | "edit_cash"
@@ -83,6 +98,15 @@ export type OnboardingState = {
     debtBalanceMinor?: number;
     debtKind?: DebtKind;
     subLabel?: string;
+    /** Acto 1 — persona (se guarda al cerrar el acto). */
+    personaName?: string;
+    personaTone?: AgentTone;
+    personaIntention?: string;
+    /** Acto 4 — meta opcional. */
+    goalTitle?: string;
+    goalAmountMinor?: number;
+    /** Intentos de parse fallidos en el paso actual (salida por chips al 2.º). */
+    parseAttempts?: number;
     /** Entidad elegida para editar/quitar */
     targetId?: string;
     targetLabel?: string;
@@ -92,6 +116,47 @@ export type OnboardingState = {
   chips: Chip[];
   placeholder: string;
 };
+
+/** Actos del onboarding — para el indicador de progreso del panel. */
+export const ONBOARDING_ACTS = [
+  { id: "persona", label: "Tú" },
+  { id: "agent", label: "Agente" },
+  { id: "foto", label: "Tu foto" },
+  { id: "extras", label: "Extras" },
+] as const;
+
+const ACT_BY_STEP: Partial<Record<OnboardingStep, number>> = {
+  persona_name: 0,
+  persona_tone: 0,
+  persona_intention: 0,
+  llm_ask: 1,
+  llm_wait: 1,
+  income_amount: 2,
+  income_frequency: 2,
+  debt_ask: 2,
+  debt_label: 2,
+  debt_balance: 2,
+  debt_min: 2,
+  rent_ask: 2,
+  rent_amount: 2,
+  sub_ask: 2,
+  sub_label: 2,
+  sub_amount: 2,
+  sub_another: 2,
+  cash_ask: 2,
+  goal_ask: 3,
+  goal_title: 3,
+  goal_amount: 3,
+  goal_deadline: 3,
+  movement_ask: 3,
+  movement_wait: 3,
+};
+
+/** Índice del acto en curso, o null fuera del onboarding (menú, ediciones). */
+export function onboardingActIndex(state: OnboardingState): number | null {
+  if ((state.draft.source ?? "onboarding") !== "onboarding") return null;
+  return ACT_BY_STEP[state.step] ?? null;
+}
 
 const FLOW_KEY = "maspeso.agent.flow";
 
@@ -127,19 +192,37 @@ export function initialOnboarding(): {
 } {
   return {
     state: {
-      step: "income_amount",
+      step: "persona_name",
       draft: { source: "onboarding" },
       inputMode: "text",
-      chips: [],
-      placeholder: "Ej. 2.500.000",
+      chips: [{ id: "skip", label: "Saltar", value: "skip" }],
+      placeholder: "Tu nombre",
     },
     messages: [
       assistant(
-        "Hola. Vamos a armar tu foto con lo mínimo — sin formularios eternos.",
+        "Hola. Soy tu agente — te ayudo a ver tu plata clara y a decidir qué mover primero.",
       ),
       assistant(
-        "¿Cuánto te llega al mes, más o menos? El neto que sientes que puedes usar.",
+        "Esto es una conversación, no un formulario. Primero: ¿cómo te llamo?",
       ),
+    ],
+  };
+}
+
+/**
+ * Reacción al guardar Conexiones durante el acto 2 — sin bubble de usuario.
+ * El chat la dispara cuando detecta LLM usable estando en llm_ask/llm_wait.
+ */
+export function llmConnectedResult(): {
+  state: OnboardingState;
+  messages: ChatMessage[];
+} {
+  const next = goIncome([]);
+  return {
+    state: next.state,
+    messages: [
+      assistant("Vi que guardaste tu conexión — ya tengo cerebro. Sigamos."),
+      ...next.replies,
     ],
   };
 }
@@ -187,6 +270,12 @@ export type StepResult = {
   replies: ChatMessage[];
   refreshed: boolean;
   closePanel?: boolean;
+  /** Deep link: abrir Ajustes en una sección (el hilo no se pierde). */
+  openSettings?: "connections" | "integrations";
+  /** Deep link: abrir el importador de extractos. */
+  openImport?: boolean;
+  /** Graduación con LLM conectado → el chat corre el diagnóstico auto. */
+  graduate?: boolean;
 };
 
 function assistant(body: string): ChatMessage {
@@ -218,18 +307,170 @@ export async function advanceOnboarding(
   }
 
   switch (state.step) {
-    case "income_amount": {
-      const amount = parseAmountToMinor(text, "COP");
-      if (amount == null || amount <= 0) {
-        replies.push(
-          assistant("No me cuadró ese monto. Prueba con algo como 2.500.000"),
+    // ---------- Acto 1 — Quién eres ----------
+
+    case "persona_name": {
+      if (text === "skip") {
+        return goLlmAsk(
+          [
+            ...replies,
+            assistant("Sin drama — lo afinas cuando quieras en Ajustes → Tú."),
+          ],
+          state.draft,
         );
+      }
+      if (text.length < 2) {
+        replies.push(assistant('Un nombre corto basta, o toca "Saltar".'));
         return { state, replies, refreshed: false };
       }
       return {
         state: {
+          step: "persona_tone",
+          draft: { ...state.draft, personaName: text },
+          inputMode: "chips",
+          chips: [
+            { id: "direct", label: "Directo, sin rodeos", value: "direct" },
+            { id: "balanced", label: "Equilibrado", value: "balanced" },
+            { id: "soft", label: "Más suave", value: "soft" },
+          ],
+          placeholder: "",
+        },
+        replies: [
+          ...replies,
+          assistant(
+            `Un gusto, ${text}. ¿Cómo prefieres que te hable de tu plata?`,
+          ),
+        ],
+        refreshed: false,
+      };
+    }
+
+    case "persona_tone": {
+      if (!["direct", "balanced", "soft"].includes(text)) {
+        replies.push(assistant("Elige una de las opciones."));
+        return { state, replies, refreshed: false };
+      }
+      return {
+        state: {
+          step: "persona_intention",
+          draft: { ...state.draft, personaTone: text as AgentTone },
+          inputMode: "text",
+          chips: [{ id: "skip", label: "Saltar", value: "skip" }],
+          placeholder: "Ej. salir de deudas, ahorrar para viajar",
+        },
+        replies: [
+          ...replies,
+          assistant(
+            "¿Qué quieres lograr con tu plata? Una frase basta — me sirve para priorizar por ti.",
+          ),
+        ],
+        refreshed: false,
+      };
+    }
+
+    case "persona_intention": {
+      const draft = { ...state.draft };
+      if (text !== "skip") {
+        if (text.length < 3) {
+          replies.push(assistant('Una frase corta, o toca "Saltar".'));
+          return { state, replies, refreshed: false };
+        }
+        draft.personaIntention = text;
+      }
+      await savePersona(draft);
+      const eco = draft.personaIntention
+        ? `Anotado: "${draft.personaIntention}". Lo tendré presente en cada recomendación.`
+        : "Listo.";
+      return goLlmAsk([...replies, assistant(eco)], draft);
+    }
+
+    // ---------- Acto 2 — Conectar el agente ----------
+
+    case "llm_ask": {
+      if (text === "connect") {
+        return {
+          state: {
+            step: "llm_wait",
+            draft: state.draft,
+            inputMode: "chips",
+            chips: llmWaitChips(),
+            placeholder: "",
+          },
+          replies: [
+            ...replies,
+            assistant(
+              "Te abrí Conexiones — elige un proveedor, guarda tu key y vuelve.",
+            ),
+          ],
+          refreshed: false,
+          openSettings: "connections",
+        };
+      }
+      if (text === "skip") {
+        return goIncome([
+          ...replies,
+          assistant(
+            "Puedo armar tu foto base sin IA. El diagnóstico y los extractos inteligentes quedan para cuando conectes (Ajustes → Conexiones).",
+          ),
+        ]);
+      }
+      replies.push(assistant("Elige una de las opciones."));
+      return { state, replies, refreshed: false };
+    }
+
+    case "llm_wait": {
+      if (text === "connect") {
+        return {
+          state,
+          replies: [
+            ...replies,
+            assistant("Te abrí Conexiones de nuevo — guarda la key y vuelve."),
+          ],
+          refreshed: false,
+          openSettings: "connections",
+        };
+      }
+      if (text === "yes") {
+        if (hasUsableLlm()) {
+          return goIncome([
+            ...replies,
+            assistant("Conexión lista — ya tengo cerebro. Sigamos."),
+          ]);
+        }
+        replies.push(
+          assistant(
+            'Mmm, aún no veo la conexión. Guarda la key en Conexiones y toca "Ya conecté".',
+          ),
+        );
+        return { state, replies, refreshed: false };
+      }
+      if (text === "skip") {
+        return goIncome([
+          ...replies,
+          assistant(
+            "Sin afán — seguimos sin IA por ahora. Cuando conectes, el diagnóstico te espera.",
+          ),
+        ]);
+      }
+      replies.push(assistant("Elige una de las opciones."));
+      return { state, replies, refreshed: false };
+    }
+
+    // ---------- Acto 3 — Foto base ----------
+
+    case "income_amount": {
+      const amount = parseAmountToMinor(text, "COP");
+      if (amount == null || amount <= 0) {
+        return amountParseFail(state, replies, "2.500.000");
+      }
+      return {
+        state: {
           step: "income_frequency",
-          draft: { ...state.draft, incomeAmountMinor: amount },
+          draft: {
+            ...state.draft,
+            incomeAmountMinor: amount,
+            parseAttempts: undefined,
+          },
           inputMode: "chips",
           chips: freqChips(),
           placeholder: "",
@@ -253,6 +494,8 @@ export async function advanceOnboarding(
         frequency: freq,
         certainty: "certain",
       });
+      const freqLabel =
+        freq === "monthly" ? "mes" : freq === "biweekly" ? "quincena" : "semana";
       return {
         state: {
           step: "debt_ask",
@@ -264,7 +507,7 @@ export async function advanceOnboarding(
         replies: [
           ...replies,
           assistant(
-            "Listo, ya quedó tu ingreso. ¿Tienes alguna deuda grande (tarjeta, ICETEX, préstamo)?",
+            `Listo: ingreso ${formatMoney(state.draft.incomeAmountMinor!)} por ${freqLabel} — míralo ya en tu foto. ¿Tienes alguna deuda grande (tarjeta, ICETEX, préstamo)?`,
           ),
         ],
         refreshed: true,
@@ -303,14 +546,17 @@ export async function advanceOnboarding(
     case "debt_balance": {
       const balance = parseAmountToMinor(text, "COP");
       if (balance == null || balance <= 0) {
-        replies.push(assistant("Ese saldo no me cuadró. Intenta de nuevo."));
-        return { state, replies, refreshed: false };
+        return amountParseFail(state, replies, "4.200.000");
       }
       const fromMenu = state.draft.source === "menu";
       return {
         state: {
           step: "debt_min",
-          draft: { ...state.draft, debtBalanceMinor: balance },
+          draft: {
+            ...state.draft,
+            debtBalanceMinor: balance,
+            parseAttempts: undefined,
+          },
           inputMode: "text",
           chips: [
             { id: "skip", label: "No la sé", value: "skip" },
@@ -321,7 +567,7 @@ export async function advanceOnboarding(
         replies: [
           ...replies,
           assistant(
-            "¿Cuánto pagas al mes (cuota o mínimo)? Si no sabes, dime y estimamos.",
+            `Saldo ${formatMoney(balance)}. ¿Cuánto pagas al mes (cuota o mínimo)? Si no sabes, dime y estimamos.`,
           ),
         ],
         refreshed: false,
@@ -386,8 +632,7 @@ export async function advanceOnboarding(
     case "rent_amount": {
       const amount = parseAmountToMinor(text, "COP");
       if (amount == null || amount <= 0) {
-        replies.push(assistant("Ese monto no me cuadró."));
-        return { state, replies, refreshed: false };
+        return amountParseFail(state, replies, "1.200.000");
       }
       await createSubscription({
         label: "Arriendo",
@@ -396,7 +641,12 @@ export async function advanceOnboarding(
         cycle: "monthly",
       });
       return goSubAsk(
-        [...replies, assistant("Arriendo sumado a tus fijos.")],
+        [
+          ...replies,
+          assistant(
+            `Arriendo ${formatMoney(amount)}/mes sumado a tus fijos.`,
+          ),
+        ],
         true,
       );
     }
@@ -432,8 +682,7 @@ export async function advanceOnboarding(
     case "sub_amount": {
       const amount = parseAmountToMinor(text, "COP");
       if (amount == null || amount <= 0) {
-        replies.push(assistant("Ese monto no me cuadró."));
-        return { state, replies, refreshed: false };
+        return amountParseFail(state, replies, "27.900");
       }
       await createSubscription({
         label: state.draft.subLabel!,
@@ -442,7 +691,9 @@ export async function advanceOnboarding(
         cycle: "monthly",
       });
       if (state.draft.source !== "onboarding") {
-        const menu = menuState(`${state.draft.subLabel} quedó registrada.`);
+        const menu = menuState(
+          `${state.draft.subLabel}: ${formatMoney(amount)}/mes.`,
+        );
         return {
           state: menu.state,
           replies: [...replies, ...menu.messages],
@@ -452,14 +703,21 @@ export async function advanceOnboarding(
       return {
         state: {
           step: "sub_another",
-          draft: { ...state.draft, subLabel: undefined, source: "onboarding" },
+          draft: {
+            ...state.draft,
+            subLabel: undefined,
+            source: "onboarding",
+            parseAttempts: undefined,
+          },
           inputMode: "chips",
           chips: yesNo("Otra más", "No, seguimos"),
           placeholder: "",
         },
         replies: [
           ...replies,
-          assistant("Listo. ¿Registramos otra suscripción?"),
+          assistant(
+            `${state.draft.subLabel}: ${formatMoney(amount)}/mes. ¿Otra suscripción?`,
+          ),
         ],
         refreshed: true,
       };
@@ -472,38 +730,192 @@ export async function advanceOnboarding(
 
     case "cash_ask": {
       if (text === "skip") {
-        const menu = menuState(
-          "Sin liquidez por ahora. Cuando sepas cuánto tienes a mano, lo sumamos al runway.",
-        );
-        clearFlowState();
-        return {
-          state: menu.state,
-          replies: [
+        return goGoalAsk(
+          [
             ...replies,
-            ...menu.messages.slice(0, 1),
-            assistant("Tu foto base ya está. El número grande es lo libre este mes."),
-            ...menu.messages.slice(1),
+            assistant(
+              "Sin liquidez por ahora — cuando la sepas, la sumamos al runway (chip Liquidez en el menú).",
+            ),
           ],
-          refreshed: true,
-        };
+          true,
+        );
       }
       const cash = parseAmountToMinor(text, "COP");
       if (cash == null || cash < 0) {
-        replies.push(assistant('Monto inválido, o toca "Saltar".'));
-        return { state, replies, refreshed: false };
+        return amountParseFail(state, replies, "800.000");
       }
       await updateCashOnHand(cash, "COP");
-      const menu = menuState("Liquidez guardada — ya puedo estimar el runway.");
-      clearFlowState();
+      return goGoalAsk(
+        [
+          ...replies,
+          assistant(
+            `Liquidez guardada: ${formatMoney(cash)} — ya puedo estimar tu runway.`,
+          ),
+        ],
+        true,
+      );
+    }
+
+    // ---------- Acto 4 — Meta opcional ----------
+
+    case "goal_ask": {
+      if (text === "no") {
+        return goMovementAsk(replies, false);
+      }
+      if (text !== "yes") {
+        replies.push(assistant("Elige una de las opciones."));
+        return { state, replies, refreshed: false };
+      }
       return {
-        state: menu.state,
+        state: {
+          step: "goal_title",
+          draft: { source: "onboarding" },
+          inputMode: "text",
+          chips: [],
+          placeholder: "Ej. Colchón de emergencia",
+        },
+        replies: [...replies, assistant("¿Cómo se llama esa meta?")],
+        refreshed: false,
+      };
+    }
+
+    case "goal_title": {
+      if (text.length < 2) {
+        replies.push(assistant("Ponle un nombre corto, ej. Colchón o Viaje."));
+        return { state, replies, refreshed: false };
+      }
+      return {
+        state: {
+          step: "goal_amount",
+          draft: { ...state.draft, goalTitle: text },
+          inputMode: "text",
+          chips: [],
+          placeholder: "Ej. 5.000.000",
+        },
+        replies: [...replies, assistant(`¿Cuánto necesitas para ${text}?`)],
+        refreshed: false,
+      };
+    }
+
+    case "goal_amount": {
+      const amount = parseAmountToMinor(text, "COP");
+      if (amount == null || amount <= 0) {
+        return amountParseFail(state, replies, "5.000.000");
+      }
+      return {
+        state: {
+          step: "goal_deadline",
+          draft: {
+            ...state.draft,
+            goalAmountMinor: amount,
+            parseAttempts: undefined,
+          },
+          inputMode: "text",
+          chips: [{ id: "skip", label: "Sin fecha", value: "skip" }],
+          placeholder: "Ej. diciembre 2026",
+        },
         replies: [
           ...replies,
-          assistant("Listo. Tu foto está armada."),
-          ...menu.messages.slice(1),
+          assistant(
+            `Target ${formatMoney(amount)}. ¿Para cuándo la quieres?`,
+          ),
         ],
-        refreshed: true,
+        refreshed: false,
       };
+    }
+
+    case "goal_deadline": {
+      let deadline: string | null = null;
+      if (text !== "skip") {
+        deadline = parseDeadline(text);
+        if (!deadline) {
+          replies.push(
+            assistant(
+              'No entendí la fecha. Prueba "diciembre 2026" o "06/2027", o toca "Sin fecha".',
+            ),
+          );
+          return { state, replies, refreshed: false };
+        }
+      }
+      await createGoal({
+        title: state.draft.goalTitle!,
+        targetAmountMinor: state.draft.goalAmountMinor!,
+        deadline,
+      });
+      const eco = `Meta creada: ${state.draft.goalTitle} — ${formatMoney(state.draft.goalAmountMinor!)}${
+        deadline ? ` para ${formatDeadline(deadline)}` : ""
+      }. Ya vive en tu foto.`;
+      return goMovementAsk([...replies, assistant(eco)], true);
+    }
+
+    // ---------- Acto 5 — Movimiento opcional ----------
+
+    case "movement_ask": {
+      if (text === "import") {
+        return {
+          state: {
+            step: "movement_wait",
+            draft: { source: "onboarding" },
+            inputMode: "chips",
+            chips: movementWaitChips(),
+            placeholder: "",
+          },
+          replies: [
+            ...replies,
+            assistant(
+              "Te abrí el importador — trae un Excel, CSV o PDF de tu banco. Cuando confirmes, Movimiento se llena solo.",
+            ),
+          ],
+          refreshed: false,
+          openImport: true,
+        };
+      }
+      if (text === "email") {
+        return {
+          state: {
+            step: "movement_wait",
+            draft: { source: "onboarding" },
+            inputMode: "chips",
+            chips: movementWaitChips(),
+            placeholder: "",
+          },
+          replies: [
+            ...replies,
+            assistant(
+              "Te abrí Integraciones. Tu correo no sale de tu Mac: solo leemos la carpeta que tú filtras.",
+            ),
+          ],
+          refreshed: false,
+          openSettings: "integrations",
+        };
+      }
+      if (text === "skip") {
+        return graduateResult(
+          [
+            ...replies,
+            assistant(
+              "Sin problema — puedes traer extractos o conectar el correo cuando quieras, desde Movimiento.",
+            ),
+          ],
+          false,
+        );
+      }
+      replies.push(assistant("Elige una de las opciones."));
+      return { state, replies, refreshed: false };
+    }
+
+    case "movement_wait": {
+      if (text === "done") {
+        return graduateResult(replies, true);
+      }
+      if (text === "skip") {
+        return graduateResult(
+          [...replies, assistant("Ok, lo dejamos para después.")],
+          false,
+        );
+      }
+      replies.push(assistant("Elige una de las opciones."));
+      return { state, replies, refreshed: false };
     }
 
     case "menu": {
@@ -1062,6 +1474,53 @@ function cancelChip(): Chip {
   return { id: "cancel", label: "Cancelar", value: "cancel" };
 }
 
+/**
+ * Error de monto: 1.er intento → ejemplo; 2.º → chips de rangos típicos
+ * para desbloquear sin pelear con el teclado.
+ */
+function amountParseFail(
+  state: OnboardingState,
+  replies: ChatMessage[],
+  example: string,
+): StepResult {
+  const attempts = (state.draft.parseAttempts ?? 0) + 1;
+  if (attempts >= 2) {
+    replies.push(
+      assistant(
+        "Va más fácil: elige el rango que más se acerque — luego lo afinamos.",
+      ),
+    );
+    return {
+      state: {
+        ...state,
+        draft: { ...state.draft, parseAttempts: attempts },
+        inputMode: "chips",
+        chips: [
+          { id: "r1", label: "$1.400.000", value: "1400000" },
+          { id: "r2", label: "$2.500.000", value: "2500000" },
+          { id: "r3", label: "$4.000.000", value: "4000000" },
+          { id: "r4", label: "$6.000.000", value: "6000000" },
+        ],
+      },
+      replies,
+      refreshed: false,
+    };
+  }
+  replies.push(
+    assistant(
+      `No te entendí el monto. Escríbelo como ${example} o 2,5M.`,
+    ),
+  );
+  return {
+    state: {
+      ...state,
+      draft: { ...state.draft, parseAttempts: attempts },
+    },
+    replies,
+    refreshed: false,
+  };
+}
+
 function freqChips(): Chip[] {
   return [
     { id: "monthly", label: "Mensual", value: "monthly" },
@@ -1295,9 +1754,229 @@ function goCash(replies: ChatMessage[], refreshed: boolean): StepResult {
     replies: [
       ...replies,
       assistant(
-        "Última: ¿cuánto tienes a mano ahora (cuenta + efectivo)? Sirve para el runway. Puedes saltar.",
+        "¿Cuánto tienes a mano ahora (cuenta + efectivo)? Sirve para el runway. Puedes saltar.",
       ),
     ],
     refreshed,
   };
+}
+
+// ---------- Actos 1–2 y 4–6: helpers ----------
+
+/** Guarda persona al cerrar el acto 1 — merge sobre el perfil existente. */
+async function savePersona(
+  draft: OnboardingState["draft"],
+): Promise<void> {
+  if (!draft.personaName && !draft.personaTone && !draft.personaIntention) {
+    return;
+  }
+  const p = await loadProfile();
+  await updateProfilePersona({
+    displayName: draft.personaName ?? p.displayName,
+    age: p.age,
+    activity: p.activity,
+    profession: p.profession,
+    intention: draft.personaIntention ?? p.intention,
+    agentTone: draft.personaTone ?? p.agentTone,
+  });
+}
+
+function llmWaitChips(): Chip[] {
+  return [
+    { id: "yes", label: "Ya conecté", value: "yes" },
+    { id: "connect", label: "Abrir Conexiones", value: "connect" },
+    { id: "skip", label: "Después", value: "skip" },
+  ];
+}
+
+function movementWaitChips(): Chip[] {
+  return [
+    { id: "done", label: "Listo, sigamos", value: "done" },
+    { id: "skip", label: "Lo dejo para después", value: "skip" },
+  ];
+}
+
+/** Acto 2 — si ya hay LLM conectado, se salta solo. */
+function goLlmAsk(
+  replies: ChatMessage[],
+  draft: OnboardingState["draft"],
+): StepResult {
+  if (hasUsableLlm()) {
+    return goIncome([
+      ...replies,
+      assistant("Veo que ya tienes un modelo conectado — perfecto."),
+    ]);
+  }
+  return {
+    state: {
+      step: "llm_ask",
+      draft: { ...draft, source: "onboarding" },
+      inputMode: "chips",
+      chips: [
+        { id: "connect", label: "Conectar ahora", value: "connect" },
+        { id: "skip", label: "Después", value: "skip" },
+      ],
+      placeholder: "",
+    },
+    replies: [
+      ...replies,
+      assistant(
+        "Ahora mi cerebro: conecto un modelo de IA para darte diagnóstico y responder lo que quieras. La key queda en tu Mac y tus datos no se suben a ningún lado.",
+      ),
+    ],
+    refreshed: false,
+  };
+}
+
+/** Arranque del acto 3 — la captura de la foto base. */
+function goIncome(replies: ChatMessage[]): StepResult {
+  return {
+    state: {
+      step: "income_amount",
+      draft: { source: "onboarding" },
+      inputMode: "text",
+      chips: [],
+      placeholder: "Ej. 2.500.000",
+    },
+    replies: [
+      ...replies,
+      assistant(
+        "Vamos con tu foto. ¿Cuánto te llega al mes, más o menos? El neto que sientes que puedes usar.",
+      ),
+    ],
+    refreshed: false,
+  };
+}
+
+function goGoalAsk(replies: ChatMessage[], refreshed: boolean): StepResult {
+  return {
+    state: {
+      step: "goal_ask",
+      draft: { source: "onboarding" },
+      inputMode: "chips",
+      chips: [
+        { id: "yes", label: "Sí, tengo una", value: "yes" },
+        { id: "no", label: "Después", value: "no" },
+      ],
+      placeholder: "",
+    },
+    replies: [
+      ...replies,
+      assistant(
+        "¿Hay algo concreto que quieras juntar? (colchón de emergencia, viaje, laptop…)",
+      ),
+    ],
+    refreshed,
+  };
+}
+
+function goMovementAsk(
+  replies: ChatMessage[],
+  refreshed: boolean,
+): StepResult {
+  return {
+    state: {
+      step: "movement_ask",
+      draft: { source: "onboarding" },
+      inputMode: "chips",
+      chips: [
+        { id: "import", label: "Traer un extracto", value: "import" },
+        { id: "email", label: "Conectar correo del banco", value: "email" },
+        { id: "skip", label: "Manual por ahora", value: "skip" },
+      ],
+      placeholder: "",
+    },
+    replies: [
+      ...replies,
+      assistant(
+        "Último: ¿cómo quieres que entre tu movimiento real — lo que gastas día a día?",
+      ),
+    ],
+    refreshed,
+  };
+}
+
+/** Acto 6 — graduación: menú + diagnóstico auto si hay LLM. */
+function graduateResult(
+  replies: ChatMessage[],
+  refreshed: boolean,
+): StepResult {
+  clearFlowState();
+  const menu = menuState();
+  const llm = hasUsableLlm();
+  const closing = llm
+    ? "Tu foto ya está — el número grande es lo libre este mes. Dame un segundo y te doy el primer diagnóstico."
+    : "Tu foto ya está — el número grande es lo libre este mes. Cuando conectes un modelo (Ajustes → Conexiones) te doy el diagnóstico completo.";
+  return {
+    state: menu.state,
+    replies: [...replies, assistant(closing), ...menu.messages],
+    refreshed,
+    graduate: llm,
+  };
+}
+
+const MONTHS_ES: Record<string, number> = {
+  enero: 1,
+  febrero: 2,
+  marzo: 3,
+  abril: 4,
+  mayo: 5,
+  junio: 6,
+  julio: 7,
+  agosto: 8,
+  septiembre: 9,
+  setiembre: 9,
+  octubre: 10,
+  noviembre: 11,
+  diciembre: 12,
+};
+
+/**
+ * Fecha objetivo de meta en lenguaje natural corto:
+ * "diciembre 2026", "dic 2026", "12/2026", "2026-12", "diciembre".
+ * Devuelve YYYY-MM-DD (último día del mes) o null.
+ */
+function parseDeadline(raw: string): string | null {
+  const s = raw.trim().toLowerCase();
+  const now = new Date();
+  let year: number | null = null;
+  let month: number | null = null;
+
+  const numeric = s.match(/^(\d{1,2})[/\-](\d{4})$/);
+  const iso = s.match(/^(\d{4})[/\-](\d{1,2})$/);
+  if (numeric) {
+    month = Number(numeric[1]);
+    year = Number(numeric[2]);
+  } else if (iso) {
+    year = Number(iso[1]);
+    month = Number(iso[2]);
+  } else {
+    const parts = s.replace(/\bde\b/g, " ").split(/\s+/).filter(Boolean);
+    for (const part of parts) {
+      if (/^\d{4}$/.test(part)) {
+        year = Number(part);
+        continue;
+      }
+      const full = Object.keys(MONTHS_ES).find((m) => m.startsWith(part));
+      if (full && part.length >= 3) month = MONTHS_ES[full]!;
+    }
+  }
+
+  if (month == null || month < 1 || month > 12) return null;
+  if (year == null) {
+    year = now.getFullYear();
+    if (month <= now.getMonth() + 1) year += 1;
+  }
+  if (year < now.getFullYear() || year > now.getFullYear() + 50) return null;
+
+  const lastDay = new Date(year, month, 0).getDate();
+  return `${year}-${String(month).padStart(2, "0")}-${String(lastDay).padStart(2, "0")}`;
+}
+
+function formatDeadline(deadline: string): string {
+  const [y, m] = deadline.split("-");
+  const name = Object.keys(MONTHS_ES).find(
+    (k) => MONTHS_ES[k] === Number(m) && k !== "setiembre",
+  );
+  return name ? `${name} ${y}` : deadline;
 }

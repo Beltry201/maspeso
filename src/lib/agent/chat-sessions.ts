@@ -35,6 +35,27 @@ export type ChatSessionsSnapshot = {
   listEpoch: number;
 };
 
+/** Borrador del composer por chat — sobrevive a navegar entre vistas/chats. */
+export type ChatDraft = { text: string; attachments: AgentAttachment[] };
+
+const drafts = new Map<string, ChatDraft>();
+
+export function getDraft(conversationId: string): ChatDraft | null {
+  return drafts.get(conversationId) ?? null;
+}
+
+export function saveDraft(
+  conversationId: string,
+  patch: Partial<ChatDraft>,
+): void {
+  const cur = drafts.get(conversationId) ?? { text: "", attachments: [] };
+  drafts.set(conversationId, { ...cur, ...patch });
+}
+
+export function clearDraft(conversationId: string): void {
+  drafts.delete(conversationId);
+}
+
 const sessions = new Map<string, ChatSession>();
 let activeId: string | null = null;
 let listEpoch = 0;

@@ -31,3 +31,8 @@ export {
   type PendingChange,
 } from "./mutations";
 export { setRecommendationStatus } from "./recommendations";
+export {
+  previewMutation,
+  type ChangePreview,
+  type PreviewField,
+} from "./change-preview";

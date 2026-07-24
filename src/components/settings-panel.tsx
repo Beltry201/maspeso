@@ -41,6 +41,7 @@ import {
   getInstallId,
   openExportsFolder,
 } from "@/lib/analytics";
+import { EmailBankSection } from "@/components/email-bank-section";
 import { getAppVersion } from "@/lib/app-version";
 import { factoryReset } from "@/lib/factory-reset";
 import { loadProfile, updateProfilePersona } from "@/lib/ledger";
@@ -63,7 +64,7 @@ export type SettingsSection =
 const SECTIONS: { id: SettingsSection; label: string }[] = [
   { id: "general", label: "General" },
   { id: "you", label: "Tú" },
-  { id: "connections", label: "Conexiones" },
+  { id: "connections", label: "Modelos LLM" },
   { id: "integrations", label: "Integraciones" },
   { id: "feedback", label: "Feedback" },
   { id: "danger", label: "Zona de peligro" },
@@ -153,7 +154,7 @@ export function SettingsPanel({
               {section === "general" && <GeneralSection />}
               {section === "you" && <YouSection />}
               {section === "connections" && (
-                <ConnectionsSection onSaved={onSaved} />
+                <LlmModelsSection onSaved={onSaved} />
               )}
               {section === "integrations" && (
                 <IntegrationsSection onSaved={onSaved} />
@@ -426,7 +427,7 @@ function YouSection() {
   );
 }
 
-function ConnectionsSection({ onSaved }: { onSaved?: () => void }) {
+function LlmModelsSection({ onSaved }: { onSaved?: () => void }) {
   const llmDefs = CONNECTION_DEFS.filter((d) => d.kind === "llm");
   return (
     <div className="flex flex-col gap-6">
@@ -453,9 +454,11 @@ function IntegrationsSection({ onSaved }: { onSaved?: () => void }) {
   const integrationDefs = CONNECTION_DEFS.filter((d) => d.kind === "integration");
   return (
     <div className="flex flex-col gap-6">
-      <p className="text-xs leading-relaxed text-muted-foreground">
-        Herramientas externas que el agente puede usar bajo demanda.
-      </p>
+      <EmailBankSection onChanged={onSaved} />
+      <div className="flex flex-col gap-6 border-t border-border pt-6">
+        <p className="text-xs leading-relaxed text-muted-foreground">
+          Herramientas externas que el agente puede usar bajo demanda.
+        </p>
       {integrationDefs.map((def) =>
         def.comingSoon ? (
           <div key={def.id} className="flex flex-col gap-1">
@@ -478,6 +481,7 @@ function IntegrationsSection({ onSaved }: { onSaved?: () => void }) {
           />
         ),
       )}
+      </div>
     </div>
   );
 }

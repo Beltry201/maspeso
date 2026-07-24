@@ -11,7 +11,7 @@ export type AppShortcut = {
 };
 
 export const APP_SHORTCUTS: AppShortcut[] = [
-  { key: "b", label: "Abrir / cerrar agente", withMod: true },
+  { key: "b", label: "Ir al chat / volver", withMod: true },
   { key: "1", label: "Foto", withMod: true },
   { key: "2", label: "Movimiento", withMod: true },
   { key: "3", label: "Metas", withMod: true },

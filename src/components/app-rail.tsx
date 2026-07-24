@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { Separator } from "@/components/ui/separator";
+import { useChatSessions } from "@/lib/agent/chat-sessions";
 import { formatShortcut } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
 
@@ -16,7 +17,8 @@ export type AppView =
   | "movimiento"
   | "metas"
   | "obligaciones"
-  | "ingresos";
+  | "ingresos"
+  | "chat";
 
 const NAV_ITEMS: {
   view: AppView;
@@ -32,8 +34,6 @@ const NAV_ITEMS: {
 type Props = {
   active: AppView;
   onNavigate: (view: AppView) => void;
-  agentOpen: boolean;
-  onToggleAgent: () => void;
   onImport: () => void;
   onOpenSettings: () => void;
 };
@@ -41,11 +41,15 @@ type Props = {
 export function AppRail({
   active,
   onNavigate,
-  agentOpen,
-  onToggleAgent,
   onImport,
   onOpenSettings,
 }: Props) {
+  const { sessions } = useChatSessions();
+  const chatRunning = Object.values(sessions).some(
+    (s) => s.run === "running",
+  );
+  const chatDone = Object.values(sessions).some((s) => s.run === "done");
+
   return (
     <nav
       aria-label="Navegación principal"
@@ -74,16 +78,23 @@ export function AppRail({
       <Separator className="my-2 w-8 bg-border" />
 
       <RailButton
-        label={
-          agentOpen
-            ? `Cerrar agente (${formatShortcut("b")})`
-            : `Hablar con el agente (${formatShortcut("b")})`
-        }
-        active={agentOpen}
+        label={`Chat con el agente (${formatShortcut("b")})`}
+        active={active === "chat"}
         analyticsId="rail.agent"
-        onClick={onToggleAgent}
+        onClick={() => onNavigate("chat")}
       >
-        <MessageCircle className="size-4.5" aria-hidden />
+        <span className="relative">
+          <MessageCircle className="size-4.5" aria-hidden />
+          {(chatRunning || chatDone) && (
+            <span
+              aria-hidden
+              className={cn(
+                "absolute -top-0.5 -right-0.5 size-2 rounded-full bg-primary ring-2 ring-background",
+                chatRunning && "animate-pulse",
+              )}
+            />
+          )}
+        </span>
       </RailButton>
 
       <div className="mt-auto flex flex-col items-center gap-1">

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { AgentPanel } from "@/components/agent-panel";
+import { ChatScreen } from "@/components/chat-screen";
 import { AppRail, type AppView } from "@/components/app-rail";
 import { AppShell } from "@/components/app-shell";
 import {
@@ -26,6 +26,10 @@ import {
   track,
 } from "@/lib/analytics";
 import { checkDbHealth, NotInTauriError } from "@/lib/db";
+import {
+  countPendingProposals,
+  syncAllMailboxes,
+} from "@/lib/email";
 import {
   loadCashflowSnapshot,
   type CashflowSnapshot,
@@ -66,26 +70,16 @@ const VIEW_TITLES: Record<AppView, string> = {
   metas: "Metas",
   obligaciones: "Obligaciones",
   ingresos: "Ingresos",
+  chat: "Agente",
 };
 
-/** ≥1024px: agente dockeado (reflow); debajo: Sheet. */
-function useIsDesktop() {
-  const [isDesktop, setIsDesktop] = useState(
-    () => window.matchMedia("(min-width: 1024px)").matches,
-  );
-  useEffect(() => {
-    const mq = window.matchMedia("(min-width: 1024px)");
-    const onChange = (e: MediaQueryListEvent) => setIsDesktop(e.matches);
-    mq.addEventListener("change", onChange);
-    return () => mq.removeEventListener("change", onChange);
-  }, []);
-  return isDesktop;
-}
+type CanvasView = Exclude<AppView, "chat">;
 
 export default function App() {
   const [state, setState] = useState<LoadState>({ status: "loading" });
   const [view, setView] = useState<AppView>("foto");
-  const [agentOpen, setAgentOpen] = useState(false);
+  /** Última vista de canvas — para volver desde el chat y sus chips. */
+  const [canvasView, setCanvasView] = useState<CanvasView>("foto");
   const [agentSeed, setAgentSeed] = useState<string | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   const [manualEntryOpen, setManualEntryOpen] = useState(false);
@@ -93,15 +87,18 @@ export default function App() {
   const [settingsSection, setSettingsSection] =
     useState<SettingsSection>("general");
   const [connectionsEpoch, setConnectionsEpoch] = useState(0);
-  const isDesktop = useIsDesktop();
+  const [pendingInterceptCount, setPendingInterceptCount] = useState(0);
+  const [interceptEpoch, setInterceptEpoch] = useState(0);
 
   const refresh = useCallback(async () => {
     await checkDbHealth();
-    const [snap, cashflow] = await Promise.all([
+    const [snap, cashflow, pending] = await Promise.all([
       loadLedgerSnapshot(),
       loadCashflowSnapshot(),
+      countPendingProposals(),
     ]);
     const picture = computeMoneyPicture(snap);
+    setPendingInterceptCount(pending);
     setState({
       status: "ready",
       picture,
@@ -112,11 +109,38 @@ export default function App() {
     });
   }, []);
 
+  const refreshIntercept = useCallback(async () => {
+    setInterceptEpoch((n) => n + 1);
+    const pending = await countPendingProposals();
+    setPendingInterceptCount(pending);
+    await refresh();
+  }, [refresh]);
+
+  useEffect(() => {
+    if (!isTauri() || state.status !== "ready") return;
+    const id = window.setInterval(() => {
+      void syncAllMailboxes()
+        .then(async () => {
+          const pending = await countPendingProposals();
+          setPendingInterceptCount(pending);
+          setInterceptEpoch((n) => n + 1);
+        })
+        .catch(() => undefined);
+    }, 5 * 60 * 1000);
+    return () => window.clearInterval(id);
+  }, [state.status]);
+
   useEffect(() => {
     let cancelled = false;
 
     refresh()
       .then(async () => {
+        if (cancelled) return;
+        if (isTauri()) {
+          await syncAllMailboxes().catch(() => undefined);
+          const pending = await countPendingProposals();
+          if (!cancelled) setPendingInterceptCount(pending);
+        }
         if (cancelled) return;
         await startAnalyticsLifecycle();
         startClickCapture();
@@ -183,28 +207,19 @@ export default function App() {
 
   const navigate = useCallback((next: AppView) => {
     setView(next);
+    if (next !== "chat") setCanvasView(next);
     void track("nav.view", { view: next });
-  }, []);
-
-  const setAgentOpenTracked = useCallback((open: boolean) => {
-    setAgentOpen((prev) => {
-      if (prev !== open) {
-        void track(open ? "overlay.open" : "overlay.close", {
-          overlay: "agent",
-        });
-      }
-      return open;
-    });
   }, []);
 
   function openAgentWith(seed: string) {
     setAgentSeed(seed);
-    setAgentOpenTracked(true);
+    navigate("chat");
   }
 
+  /** ⌘B: alterna entre el chat y la última vista de canvas. */
   const toggleAgent = useCallback(() => {
-    setAgentOpenTracked(!agentOpen);
-  }, [agentOpen, setAgentOpenTracked]);
+    navigate(view === "chat" ? canvasView : "chat");
+  }, [view, canvasView, navigate]);
 
   const setImportOpenTracked = useCallback((open: boolean) => {
     setImportOpen((prev) => {
@@ -263,51 +278,35 @@ export default function App() {
 
   return (
     <AppShell
-      wide={view === "foto"}
+      wide={view === "foto" || view === "movimiento"}
+      full={view === "chat"}
       rail={
         <AppRail
           active={view}
           onNavigate={navigate}
-          agentOpen={agentOpen}
-          onToggleAgent={toggleAgent}
           onImport={openImport}
           onOpenSettings={() => openSettings("general")}
         />
       }
-      agent={
-        <AgentPanel
-          variant={isDesktop ? "dock" : "sheet"}
-          activeView={view}
-          hasHeroGoal={!!picture?.heroGoal}
-          open={agentOpen}
-          onOpenChange={setAgentOpenTracked}
-          onLedgerChanged={() => {
-            void refresh().catch(() => undefined);
-          }}
-          hasData={picture?.hasAnyData ?? false}
-          onOpenSettings={() => openSettings("connections")}
-          connectionsEpoch={connectionsEpoch}
-          seed={agentSeed}
-          onSeedConsumed={() => setAgentSeed(null)}
-        />
-      }
     >
-      <header className="mb-12 flex items-start justify-between gap-4">
-        <p className="font-display text-2xl font-semibold tracking-tight text-foreground">
-          {VIEW_TITLES[view]}
-        </p>
-        {state.status === "ready" && picture && (
-          <BaseCurrencySelect
-            value={picture.baseCurrency}
-            onChange={(currency) => {
-              void (async () => {
-                await updateBaseCurrency(currency);
-                await refresh();
-              })().catch(() => undefined);
-            }}
-          />
-        )}
-      </header>
+      {view !== "chat" && (
+        <header className="mb-12 flex items-start justify-between gap-4">
+          <p className="font-display text-2xl font-semibold tracking-tight text-foreground">
+            {VIEW_TITLES[view]}
+          </p>
+          {state.status === "ready" && picture && (
+            <BaseCurrencySelect
+              value={picture.baseCurrency}
+              onChange={(currency) => {
+                void (async () => {
+                  await updateBaseCurrency(currency);
+                  await refresh();
+                })().catch(() => undefined);
+              }}
+            />
+          )}
+        </header>
+      )}
 
       {state.status === "loading" && <MoneyPictureSkeleton />}
       {state.status === "error" && (
@@ -315,13 +314,28 @@ export default function App() {
       )}
       {state.status === "ready" && picture && (
         <>
+          {view === "chat" && (
+            <ChatScreen
+              hasHeroGoal={!!picture.heroGoal}
+              onLedgerChanged={() => {
+                void refresh().catch(() => undefined);
+              }}
+              hasData={picture.hasAnyData}
+              onOpenSettings={() => openSettings("connections")}
+              onOpenSettingsSection={(section) => openSettings(section)}
+              onOpenImport={openImport}
+              connectionsEpoch={connectionsEpoch}
+              seed={agentSeed}
+              onSeedConsumed={() => setAgentSeed(null)}
+            />
+          )}
           {view === "foto" && (
             <FotoView
               picture={picture}
               cashflow={cashflow}
               debts={debts}
               subscriptions={subscriptions}
-              onTalk={() => setAgentOpenTracked(true)}
+              onTalk={() => navigate("chat")}
               onSeed={openAgentWith}
               onImport={openImport}
               onManualEntry={openManualEntry}
@@ -334,9 +348,15 @@ export default function App() {
           {view === "movimiento" && (
             <MovimientoView
               cashflow={cashflow}
+              pendingCount={pendingInterceptCount}
+              interceptRefreshKey={interceptEpoch}
               onImport={openImport}
               onOpenAccounts={openImport}
               onManualEntry={openManualEntry}
+              onOpenEmailSetup={() => openSettings("integrations")}
+              onInterceptChanged={() => {
+                void refreshIntercept().catch(() => undefined);
+              }}
               onSortOther={() =>
                 openAgentWith(
                   "Mira mis egresos con getCashflow: la categoría “Otro” concentra buena parte del gasto de mis extractos. Ayúdame a entender qué puede estar ahí y cómo ordenarlo en categorías más útiles.",
@@ -431,7 +451,10 @@ export default function App() {
         open={settingsOpen}
         onOpenChange={setSettingsOpenTracked}
         initialSection={settingsSection}
-        onSaved={() => setConnectionsEpoch((n) => n + 1)}
+        onSaved={() => {
+          setConnectionsEpoch((n) => n + 1);
+          void refreshIntercept().catch(() => undefined);
+        }}
       />
 
       {state.status === "ready" && <ShortcutsHint />}
