@@ -6,6 +6,8 @@
 
 Acelerar captura con archivos del usuario (Excel, CSV, pantallazo, factura). **Nunca sync bancario.** El usuario confirma un brief antes de escribir el ledger. Soporta traer hasta 24 meses de golpe por instrumento.
 
+Captura cotidiana vía alertas de correo: ver [email-intercept](./email-intercept.md). Los extractos pasan a rol de **auditoría / histórico** cuando el interceptor está activo.
+
 ## Universo (jerarquía)
 
 | Entidad | Rol | Ejemplo |

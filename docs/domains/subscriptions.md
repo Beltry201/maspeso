@@ -24,7 +24,7 @@ Fugas recurrentes visibles. Arriendo/servicios públicos pueden modelarse aquí 
 ## Decisiones cerradas
 
 - Cancelar en la app = `active=false`; no integra con el proveedor.
-- No scrapers de email en v1.
+- No scraper de **correos comerciales** para detectar suscripciones (distinto del interceptor de **alertas bancarias** — ver [email-intercept](./email-intercept.md)).
 
 ## Aún abiertos
 

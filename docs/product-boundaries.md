@@ -10,6 +10,7 @@ Qué es y qué NO es Maspeso. Todo lo de la columna "NO es" se rechaza en diseñ
 | **Local-first** | La verdad del dinero vive en la máquina del usuario (ver [ADR 001](decisions/001-local-first-desktop.md)). El agente lee estado local |
 | Asesor experto vía **agente IA** | El expertise está en el agente, no en formularios ni en el usuario |
 | Registro **manual asistido** | El agente ayuda a capturar ("¿cuánto te llega libre al mes?"), no hay sync bancario |
+| Captura por **email local** | Alertas transaccionales del banco en una carpeta IMAP que el usuario filtra; parseo en la máquina ([email-intercept](domains/email-intercept.md)). No es open banking |
 | Multi-divisa **COP + USD + MXN** | Consolidación en COP; monedas extranjeras de primera clase, no un hack |
 
 ## Qué NO es (explícito)

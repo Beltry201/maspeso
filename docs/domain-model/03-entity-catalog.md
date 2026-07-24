@@ -40,7 +40,8 @@ Ver [`02-finance-uml.md`](./02-finance-uml.md).
 
 | Entidad | Fase |
 |---------|------|
-| BankConnection, Transaction ledger completo | 4+ / open banking nunca v1 |
+| BankConnection, Transaction ledger completo | open banking nunca v1 |
+| **EmailMailbox**, **EmailMessage**, **InterceptProposal** | interceptor local — ver [email-intercept](../domains/email-intercept.md) |
 | Investment, Portfolio | fuera de boundaries |
 | Household, SharedBudget | multi-usuario fuera |
 | TaxProfile, Invoice | fuera |
@@ -56,5 +57,7 @@ El schema puede tener campos opcionales (`interestNote`, `dueDay`). El **onboard
 3. Gasto fijo grande (arriendo) — puede ser Subscription o Assumption
 4. Suscripciones que recuerde (Netflix, etc.) — o se dejan para después
 5. Una meta opcional
+
+Eso es la **captura mínima** (Acto 3 + meta opcional). El roadmap completo de primera apertura (persona, LLM, movimiento, graduación UX) vive en [`docs/ux/onboarding.md`](../ux/onboarding.md) — 6 actos.
 
 Ver [`04-decisions-closed.md`](./04-decisions-closed.md).

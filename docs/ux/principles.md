@@ -10,7 +10,7 @@ La UX es **crítica**. En finanzas personales para usuarios con ansiedad y baja 
 | Claridad | "¿Me alcanza? ¿Qué sigue?" | Un número hero; una job por pantalla |
 | Control | "Yo decido; el agente explica" | Recomendaciones con "¿por qué?"; editar siempre posible |
 | Privacidad | "Mi plata no se va a la nube sin razón" | Local-first visible en copy suave |
-| Velocidad | Primer insight en minutos | Onboarding conversacional corto |
+| Velocidad | Primer insight en minutos | Onboarding conversacional corto — roadmap: [`onboarding.md`](./onboarding.md) |
 | Progreso | "Estoy mejor que el mes pasado" | Metas y runway; cero gamificación vacía |
 
 ## Una job por pantalla

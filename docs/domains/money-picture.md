@@ -45,7 +45,7 @@ Para una foto útil hace falta al menos: un ingreso, liquidez opcional (saldos d
 | Liquidez | Banco/instrumento · moneda · saldo · eq. COP; "sin saldo" pide declarar |
 | Orden de pago | Pendientes del mes en orden de ataque (`debtOrder` del briefing; fallback dueDay + monto) con fecha |
 | Libre de deudas | Línea bajo el orden de pago (ADR 004): fecha a ritmo de cuotas actuales, o qué falta (cuota/tasa) con seed al agente. Ver [debts-credits](debts-credits.md) |
-| Visuales | Calendario 12 meses (carga de obligaciones + hitos de metas) · tendencia neto acumulado con banda pesimista/optimista (percentiles 25/75 del histórico; sin predicción de mercado) |
+| Visuales | Año por delante: carga mensual de obligaciones (monto) + meses que se salen (cargo anual / deadline de meta) · tendencia neto acumulado con banda pesimista/optimista (percentiles 25/75 del histórico; sin predicción de mercado) |
 | Metas | **Todas** las activas, compactas; trabajo profundo sigue en Metas |
 | Acciones rápidas | Hablar · Traer extracto · Registrar movimiento · Registrar ingreso · Actualizar liquidez · Nueva meta |
 | Multi-divisa | Equivalente COP; monto original visible |

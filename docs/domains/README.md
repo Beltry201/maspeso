@@ -11,7 +11,10 @@ Un markdown por dominio. Patrón: tesis · modelo mental · captura mínima · a
 | [subscriptions.md](./subscriptions.md) | Servicios / suscripciones |
 | [goals.md](./goals.md) | Metas |
 | [imports.md](./imports.md) | Import de extractos |
+| [email-intercept.md](./email-intercept.md) | Interceptor de movimientos por email |
 | [currencies.md](./currencies.md) | COP / USD / MXN |
 | [master-agent.md](./master-agent.md) | Agente maestro (estrella) |
+
+**UX (no es dominio financiero):** onboarding de primera apertura por chat — [`docs/ux/onboarding.md`](../ux/onboarding.md).
 
 Modelo de datos: [`docs/domain-model/`](../domain-model/).
