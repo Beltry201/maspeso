@@ -19,6 +19,7 @@ export {
   archiveBankAccount,
   archiveInstrument,
   createBankAccount,
+  currencyForInstrument,
   getInstrument,
   listBankAccounts,
   setInstrumentBalance,

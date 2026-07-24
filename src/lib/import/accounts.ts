@@ -106,6 +106,21 @@ export async function getInstrument(id: string): Promise<Instrument | null> {
   return row ? mapInstrument(row) : null;
 }
 
+/** Divisa de la cuenta bancaria dueña del instrumento (fuente de verdad del extracto). */
+export async function currencyForInstrument(
+  instrumentId: string,
+): Promise<Currency> {
+  const db = await getDb();
+  const rows = await db.select<{ currency: Currency }[]>(
+    `SELECT ba.currency AS currency
+     FROM instrument i
+     JOIN bank_account ba ON ba.id = i.bank_account_id
+     WHERE i.id = $1`,
+    [instrumentId],
+  );
+  return rows[0]?.currency ?? "COP";
+}
+
 /** Crea la cuenta con sus dos instrumentos por defecto (débito + crédito). */
 export async function createBankAccount(input: {
   institution: string;

@@ -1,7 +1,8 @@
 import { newId } from "../ids";
-import type { ImportBrief, ImportSourceKind } from "../types";
+import type { Currency, ImportBrief, ImportSourceKind } from "../types";
 import {
   confirmedMonthsFor,
+  currencyForInstrument,
   hashFile,
   isFileAlreadyImported,
 } from "./accounts";
@@ -47,10 +48,15 @@ export function makeJobs(files: File[]): ImportJob[] {
 export async function runImportQueue(input: {
   jobs: ImportJob[];
   instrumentId: string;
+  /** Si no viene, se resuelve desde bank_account del instrumento. */
+  accountCurrency?: Currency;
   onUpdate: (job: ImportJob) => void;
   isCancelled: () => boolean;
 }): Promise<void> {
   const alreadyConfirmed = await confirmedMonthsFor(input.instrumentId);
+  const accountCurrency =
+    input.accountCurrency ??
+    (await currencyForInstrument(input.instrumentId));
   // Meses que van quedando "listos" en esta corrida (dedupe intra-batch)
   const takenMonths = new Set(alreadyConfirmed);
 
@@ -76,7 +82,7 @@ export async function runImportQueue(input: {
       }
 
       const parsed = await parseImportFile(job.file);
-      const brief = await analyzeImportSource(parsed);
+      const brief = await analyzeImportSource(parsed, { accountCurrency });
 
       if (brief.entries.length === 0) {
         update({

@@ -33,21 +33,26 @@ type LlmBrief = {
   warnings?: string[];
 };
 
-function buildSystemPrompt(): string {
-  return `Eres el extractor de extractos bancarios de Maspeso (Colombia).
+function buildSystemPrompt(accountCurrency: Currency): string {
+  const unitHint =
+    accountCurrency === "COP"
+      ? "amountMinor en pesos enteros (2500000 = $2.500.000 COP)."
+      : `amountMinor en centavos de ${accountCurrency} (24900 = $249.00 ${accountCurrency}).`;
+  return `Eres el extractor de extractos bancarios de Maspeso.
 Hoy es ${nowDescription()}.
+La cuenta bancaria de este extracto está en ${accountCurrency}. TODOS los movimientos y el brief usan currency="${accountCurrency}". No inventes otra divisa.
 Devuelves SOLO JSON con esta forma:
 {
   "periodMonth": "YYYY-MM",
-  "currency": "COP"|"USD"|"MXN",
-  "bankHint": "Bancolombia|Nequi|..."|null,
+  "currency": "${accountCurrency}",
+  "bankHint": "Bancolombia|BBVA|Nequi|..."|null,
   "headline": "frase corta del mes (1 línea)",
   "bullets": ["insight 1", "insight 2", "insight 3"],
   "entries": [{
     "bookedAt": "YYYY-MM-DD",
     "direction": "in"|"out",
     "amountMinor": number,
-    "currency": "COP"|"USD"|"MXN",
+    "currency": "${accountCurrency}",
     "category": una de [${ENTRY_CATEGORIES.join(", ")}],
     "label": "nombre limpio del comercio/concepto",
     "rawDescription": "texto original",
@@ -56,13 +61,14 @@ Devuelves SOLO JSON con esta forma:
   "warnings": ["si algo es ambiguo"]
 }
 Reglas:
-- COP: amountMinor en pesos enteros (2500000 = $2.500.000). USD/MXN: centavos.
+- ${unitHint}
+- Formatos locales: COP usa punto de miles (2.500.000); MXN/USD suelen usar coma de miles y punto decimal (1,812.38 → 181238 centavos).
 - Ignora saldos, encabezados, totales y filas sin monto.
 - direction=in ingresos; out egresos. Signos negativos en extracto = out.
 - Marca isSubscription=true en cobros recurrentes de streaming, apps, gym, telco.
 - periodMonth = mes predominante del extracto; si no hay fechas, usa el mes actual.
 - Máximo 120 movimientos; prioriza los más recientes si hay demasiados.
-- Español colombiano en headline/bullets. Sin jerga.`;
+- Español claro en headline/bullets. Sin jerga.`;
 }
 
 function coerceCurrency(raw: unknown): Currency {
@@ -119,7 +125,13 @@ function currentMonth(): string {
 
 export async function analyzeImportSource(
   source: ParsedSource,
+  opts?: { accountCurrency?: Currency },
 ): Promise<ImportBrief> {
+  // La divisa de la cuenta es la fuente de verdad del extracto (no la del LLM).
+  const accountCurrency = opts?.accountCurrency
+    ? coerceCurrency(opts.accountCurrency)
+    : null;
+
   let userText = "";
   let images: Array<{ mime: string; base64: string }> | undefined;
 
@@ -141,9 +153,12 @@ export async function analyzeImportSource(
   }
 
   userText += `\n\nCatálogo de merchants conocidos (usa label limpio si coincide): ${catalogHintForPrompt()}`;
+  if (accountCurrency) {
+    userText += `\n\nIMPORTANTE: esta cuenta es ${accountCurrency}. currency de brief y de cada entry = "${accountCurrency}".`;
+  }
 
   const raw = (await jsonCompletion({
-    system: buildSystemPrompt(),
+    system: buildSystemPrompt(accountCurrency ?? "COP"),
     userText,
     images,
   })) as LlmBrief;
@@ -152,7 +167,8 @@ export async function analyzeImportSource(
     typeof raw.periodMonth === "string" && /^\d{4}-\d{2}$/.test(raw.periodMonth)
       ? raw.periodMonth
       : currentMonth();
-  const currency = coerceCurrency(raw.currency);
+  // Cuenta > LLM > COP. El usuario ya eligió la divisa al crear la cuenta.
+  const currency = accountCurrency ?? coerceCurrency(raw.currency);
 
   const existingSubs = await listActiveSubscriptions();
   const existingLabels = new Set(
@@ -196,7 +212,8 @@ export async function analyzeImportSource(
       bookedAt: coerceDate(e.bookedAt, periodMonth),
       direction,
       amountMinor,
-      currency: coerceCurrency(e.currency ?? currency),
+      // Misma divisa que la cuenta; no mezclar COP/MXN/USD en un extracto.
+      currency,
       category,
       label,
       rawDescription,

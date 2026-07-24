@@ -179,6 +179,14 @@ export function ImportModal({
   const [savingAll, setSavingAll] = useState(false);
   const [dragOver, setDragOver] = useState(false);
 
+  const activeAccountCurrency: Currency = (() => {
+    if (!activeInstrument) return "COP";
+    const acc = accounts.find((a) =>
+      a.instruments.some((i) => i.id === activeInstrument.instrument.id),
+    );
+    return acc?.currency ?? "COP";
+  })();
+
   // La cola trabaja sobre este array mutable; el estado React lo refleja.
   const jobsRef = useRef<ImportJob[]>([]);
   const cancelledRef = useRef(false);
@@ -698,6 +706,7 @@ export function ImportModal({
               jobs={jobs}
               running={queueRunning}
               proposals={subProposals}
+              currency={activeAccountCurrency}
               onPatchProposal={patchProposal}
               onRemoveProposal={removeProposal}
               onAddProposal={addProposal}
@@ -2101,6 +2110,7 @@ function QueueStep({
   jobs,
   running,
   proposals,
+  currency,
   onPatchProposal,
   onRemoveProposal,
   onAddProposal,
@@ -2109,6 +2119,7 @@ function QueueStep({
   jobs: ImportJob[];
   running: boolean;
   proposals: SubProposal[];
+  currency: Currency;
   onPatchProposal: (key: string, patch: Partial<SubProposal>) => void;
   onRemoveProposal: (key: string) => void;
   onAddProposal: (
@@ -2190,6 +2201,7 @@ function QueueStep({
 
         <SubscriptionsEditor
           proposals={proposals}
+          currency={currency}
           onPatch={onPatchProposal}
           onRemove={onRemoveProposal}
           onAdd={onAddProposal}
@@ -2199,13 +2211,23 @@ function QueueStep({
   );
 }
 
+function formatSubAmountInput(amountMinor: number, currency: Currency): string {
+  if (currency === "COP") return amountMinor.toLocaleString("es-CO");
+  return (amountMinor / 100).toLocaleString("es-CO", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+}
+
 function SubscriptionsEditor({
   proposals,
+  currency,
   onPatch,
   onRemove,
   onAdd,
 }: {
   proposals: SubProposal[];
+  currency: Currency;
   onPatch: (key: string, patch: Partial<SubProposal>) => void;
   onRemove: (key: string) => void;
   onAdd: (
@@ -2220,8 +2242,8 @@ function SubscriptionsEditor({
   const [newCycle, setNewCycle] = useState<SubscriptionCycle>("monthly");
 
   function submitNew() {
-    const amount = Math.round(Number(newAmount.replace(/[^\d]/g, "")));
-    if (!newLabel.trim() || !Number.isFinite(amount) || amount <= 0) return;
+    const amount = parseAmountToMinor(newAmount, currency);
+    if (!newLabel.trim() || amount == null || amount <= 0) return;
     onAdd(newLabel.trim(), amount, newCycle);
     setNewLabel("");
     setNewAmount("");
@@ -2314,16 +2336,14 @@ function SubscriptionsEditor({
               </div>
               {!s.alreadyTracked && (
                 <div className="mt-2 flex items-center gap-2 pl-6">
-                  <span className="text-xs text-muted-foreground">$</span>
+                  <span className="text-xs text-muted-foreground">{currency}</span>
                   <input
                     type="text"
-                    inputMode="numeric"
-                    value={s.amountMinor.toLocaleString("es-CO")}
+                    inputMode="decimal"
+                    value={formatSubAmountInput(s.amountMinor, currency)}
                     onChange={(e) => {
-                      const n = Math.round(
-                        Number(e.target.value.replace(/[^\d]/g, "")),
-                      );
-                      if (Number.isFinite(n)) {
+                      const n = parseAmountToMinor(e.target.value, currency);
+                      if (n != null) {
                         onPatch(s.key, { amountMinor: n });
                       }
                     }}
@@ -2365,16 +2385,16 @@ function SubscriptionsEditor({
             placeholder="Nombre (Spotify, gym…)"
             className="min-w-0 flex-1 bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground"
           />
-          <span className="text-xs text-muted-foreground">$</span>
+          <span className="text-xs text-muted-foreground">{currency}</span>
           <input
             type="text"
-            inputMode="numeric"
+            inputMode="decimal"
             value={newAmount}
             onChange={(e) => setNewAmount(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter") submitNew();
             }}
-            placeholder="Monto"
+            placeholder={currency === "COP" ? "24900" : "249.00"}
             className="tabular w-24 rounded-lg border border-border bg-background px-2 py-1 text-xs text-foreground outline-none focus:border-primary/40"
           />
           <div className="flex gap-1">
