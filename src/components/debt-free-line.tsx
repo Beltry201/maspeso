@@ -9,6 +9,8 @@ type Props = {
   debts: Debt[];
   /** Abre el agente con un prompt sembrado. */
   onSeed: (seed: string) => void;
+  /** Navega a la vista Plan de pagos. */
+  onGoToPlan?: () => void;
 };
 
 function missingLabel(m: DebtFreeMissing): string {
@@ -19,7 +21,7 @@ function missingLabel(m: DebtFreeMissing): string {
  * Fecha "libre de deudas" (ADR 004, amarre 2): una línea derivada bajo el
  * orden de pago. Si falta información, dice qué falta en vez de inventar.
  */
-export function DebtFreeLine({ debts, onSeed }: Props) {
+export function DebtFreeLine({ debts, onSeed, onGoToPlan }: Props) {
   const projection = projectDebtFree(debts);
   if (projection.status === "no_debts") return null;
 
@@ -33,6 +35,19 @@ export function DebtFreeLine({ debts, onSeed }: Props) {
     </button>
   );
 
+  const planLink = onGoToPlan ? (
+    <>
+      {" "}
+      <button
+        type="button"
+        onClick={onGoToPlan}
+        className="underline underline-offset-2 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        Ver plan
+      </button>
+    </>
+  ) : null;
+
   if (projection.status === "incomplete") {
     const parts = projection.missing.map(missingLabel);
     return (
@@ -42,6 +57,7 @@ export function DebtFreeLine({ debts, onSeed }: Props) {
           "Completar con el agente",
           `Para calcular mi fecha libre de deudas falta: ${parts.join(", ")}. Pregúntame lo que falta una deuda a la vez y actualízala con lo que te diga.`,
         )}
+        {planLink}
       </p>
     );
   }
@@ -55,6 +71,7 @@ export function DebtFreeLine({ debts, onSeed }: Props) {
           "Ver qué hago",
           `La cuota de ${labels} no alcanza a cubrir sus intereses y el saldo no baja. ¿Qué opciones tengo?`,
         )}
+        {planLink}
       </p>
     );
   }
@@ -68,8 +85,9 @@ export function DebtFreeLine({ debts, onSeed }: Props) {
       .{" "}
       {seedButton(
         "¿Cómo la adelanto?",
-        "Mi fecha libre de deudas a ritmo de cuotas actuales ya está calculada (usa getDebtFreeProjection). ¿Cómo la adelanto con lo libre que tengo?",
+        "Mi fecha libre de deudas a ritmo de cuotas actuales ya está calculada (usa getDebtFreeProjection). ¿Cómo la adelanto con lo libre que tengo? Mira también getPaymentPlan.",
       )}
+      {planLink}
     </p>
   );
 }

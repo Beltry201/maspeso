@@ -50,12 +50,21 @@ import {
   saveThemePreference,
   type ThemePreference,
 } from "@/lib/theme";
+import {
+  loadNotificationPrefs,
+  saveNotificationPrefs,
+  sendOsNotification,
+  type AlertKind,
+  type KindChannelPref,
+  type NotificationPrefs,
+} from "@/lib/alerts";
 import type { AgentTone, ProfileActivity } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 export type SettingsSection =
   | "general"
   | "you"
+  | "notifications"
   | "connections"
   | "integrations"
   | "feedback"
@@ -64,6 +73,7 @@ export type SettingsSection =
 const SECTIONS: { id: SettingsSection; label: string }[] = [
   { id: "general", label: "General" },
   { id: "you", label: "Tú" },
+  { id: "notifications", label: "Avisos" },
   { id: "connections", label: "Modelos LLM" },
   { id: "integrations", label: "Integraciones" },
   { id: "feedback", label: "Feedback" },
@@ -153,6 +163,7 @@ export function SettingsPanel({
             <div className="px-5 py-4">
               {section === "general" && <GeneralSection />}
               {section === "you" && <YouSection />}
+              {section === "notifications" && <NotificationsSection />}
               {section === "connections" && (
                 <LlmModelsSection onSaved={onSaved} />
               )}
@@ -220,6 +231,197 @@ function GeneralSection() {
       <div className="flex flex-col gap-1.5">
         <Label className="text-xs">Versión</Label>
         <p className="font-mono text-sm text-foreground">{version}</p>
+      </div>
+    </div>
+  );
+}
+
+const KIND_LABELS: { kind: AlertKind; label: string; hint: string }[] = [
+  {
+    kind: "payment_due",
+    label: "Próximos pagos",
+    hint: "TC, deudas y suscripciones con fecha",
+  },
+  {
+    kind: "intercept_pending",
+    label: "Movimientos por correo",
+    hint: "Cuando llega una alerta bancaria",
+  },
+  {
+    kind: "obligation_digest",
+    label: "Resumen semanal",
+    hint: "Lunes: qué toca pagar",
+  },
+  {
+    kind: "balance_stale",
+    label: "Saldos viejos",
+    hint: "Cuentas sin actualizar hace un mes",
+  },
+  {
+    kind: "balance_confirm",
+    label: "Confirmar saldo",
+    hint: "Tras registrar movimientos",
+  },
+];
+
+function NotificationsSection() {
+  const [prefs, setPrefs] = useState<NotificationPrefs>(() =>
+    loadNotificationPrefs(),
+  );
+  const [permMsg, setPermMsg] = useState<string | null>(null);
+
+  function patch(next: NotificationPrefs) {
+    setPrefs(next);
+    saveNotificationPrefs(next);
+  }
+
+  return (
+    <div className="flex flex-col gap-6">
+      <div>
+        <p className="text-sm text-muted-foreground leading-relaxed">
+          Avisos en tu Mac para pagos y movimientos. Tus datos no salen de la
+          máquina.
+        </p>
+      </div>
+
+      <div className="flex flex-col gap-2">
+        <Label className="text-xs">Notification Center</Label>
+        <div className="flex flex-wrap gap-2">
+          <Button
+            type="button"
+            size="sm"
+            variant={prefs.masterOs ? "default" : "outline"}
+            onClick={() => patch({ ...prefs, masterOs: true })}
+          >
+            Activados
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant={!prefs.masterOs ? "default" : "outline"}
+            onClick={() => patch({ ...prefs, masterOs: false })}
+          >
+            Solo en la app
+          </Button>
+        </div>
+      </div>
+
+      <div className="flex flex-col gap-3">
+        <Label className="text-xs">Por tipo</Label>
+        {KIND_LABELS.map((row) => (
+          <div key={row.kind} className="flex flex-col gap-1.5">
+            <p className="text-sm font-medium">{row.label}</p>
+            <p className="text-xs text-muted-foreground">{row.hint}</p>
+            <Select
+              value={prefs.kind[row.kind]}
+              onValueChange={(v) =>
+                patch({
+                  ...prefs,
+                  kind: {
+                    ...prefs.kind,
+                    [row.kind]: v as KindChannelPref,
+                  },
+                })
+              }
+            >
+              <SelectTrigger className="w-full max-w-xs">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="os">App + Mac</SelectItem>
+                <SelectItem value="in_app">Solo en la app</SelectItem>
+                <SelectItem value="off">Apagado</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+        ))}
+      </div>
+
+      <div className="flex flex-col gap-2">
+        <Label className="text-xs">Horas quietas</Label>
+        <p className="text-xs text-muted-foreground">
+          Sin avisos del Mac de {prefs.quietHoursStart} a {prefs.quietHoursEnd}{" "}
+          (Bogotá).
+        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          <Input
+            type="time"
+            className="w-32"
+            value={prefs.quietHoursStart}
+            onChange={(e) =>
+              patch({ ...prefs, quietHoursStart: e.target.value || "21:00" })
+            }
+          />
+          <span className="text-xs text-muted-foreground">a</span>
+          <Input
+            type="time"
+            className="w-32"
+            value={prefs.quietHoursEnd}
+            onChange={(e) =>
+              patch({ ...prefs, quietHoursEnd: e.target.value || "08:00" })
+            }
+          />
+        </div>
+      </div>
+
+      <div className="flex flex-col gap-2">
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="w-fit"
+          onClick={() => {
+            void (async () => {
+              setPermMsg("Enviando…");
+              const result = await sendOsNotification({
+                id: "test",
+                kind: "obligation_digest",
+                status: "active",
+                priority: "normal",
+                title: "Maspeso",
+                body: "Así se ven los avisos. Tranquilo: es solo una prueba.",
+                payload: { route: "foto" },
+                dedupeKey: "test",
+                firesAt: new Date().toISOString(),
+                expiresAt: null,
+                createdAt: new Date().toISOString(),
+                resolvedAt: null,
+              });
+              if (!result.ok) {
+                setPermMsg(result.error ?? "No se pudo enviar.");
+                return;
+              }
+              if (result.viaOsascript) {
+                setPermMsg(
+                  "Enviado por el sistema (modo desarrollo). Deberías oír “Glass” y ver el banner unos segundos. Si no, revisa Enfoque / No molestar.",
+                );
+              } else {
+                setPermMsg(
+                  "Enviado como Maspeso. Si no ves el banner, Centro de notificaciones (esquina superior derecha) o Ajustes → Notificaciones → Maspeso.",
+                );
+              }
+            })();
+          }}
+        >
+          Probar aviso
+        </Button>
+        {permMsg && (
+          <p className="text-xs text-muted-foreground leading-relaxed">
+            {permMsg}
+          </p>
+        )}
+        <div
+          className="mt-1 rounded-lg border border-border bg-card px-3 py-2.5 shadow-sm"
+          aria-hidden={permMsg == null}
+        >
+          <p className="text-[11px] font-medium text-muted-foreground">
+            Vista previa (en la app)
+          </p>
+          <p className="mt-1 text-sm font-medium text-foreground">Maspeso</p>
+          <p className="text-xs text-muted-foreground">
+            Así se ven los avisos. Tranquilo: es solo una prueba.
+          </p>
+        </div>
       </div>
     </div>
   );

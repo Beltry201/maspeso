@@ -8,10 +8,12 @@ import {
 } from "@/components/foto-briefing-block";
 import { IncomeList } from "@/components/income-list";
 import { LiquidityStrip } from "@/components/liquidity-strip";
+import { ParaHoyBlock } from "@/components/para-hoy-block";
 import { PayOrderList } from "@/components/pay-order-list";
 import { QuickActions } from "@/components/quick-actions";
 import { RunwayMeter } from "@/components/runway-meter";
 import { YearObligationsCalendar } from "@/components/year-obligations-calendar";
+import type { Alert } from "@/lib/alerts";
 import { formatMoney } from "@/lib/money";
 import type { CashflowSnapshot } from "@/lib/cashflow";
 import type { Debt, HeroGoal, MoneyPicture, Subscription } from "@/lib/types";
@@ -21,6 +23,8 @@ type Props = {
   cashflow: CashflowSnapshot | null;
   debts: Debt[];
   subscriptions: Subscription[];
+  alertsEpoch: number;
+  onOpenAlert: (alert: Alert) => void;
   onTalk: () => void;
   /** Abre el agente con un prompt/chip sembrado. */
   onSeed: (seed: string) => void;
@@ -28,6 +32,7 @@ type Props = {
   onManualEntry: () => void;
   onGoToGoals: () => void;
   onGoToObligaciones: () => void;
+  onGoToPlan: () => void;
   onGoToIngresos: () => void;
   onGoToLiquidez: () => void;
 };
@@ -41,12 +46,15 @@ export function FotoView({
   cashflow,
   debts,
   subscriptions,
+  alertsEpoch,
+  onOpenAlert,
   onTalk,
   onSeed,
   onImport,
   onManualEntry,
   onGoToGoals,
   onGoToObligaciones,
+  onGoToPlan,
   onGoToIngresos,
   onGoToLiquidez,
 }: Props) {
@@ -156,7 +164,11 @@ export function FotoView({
           />
         </div>
 
-        <div className="lg:col-span-5">
+        <div className="lg:col-span-5 flex flex-col gap-4">
+          <ParaHoyBlock
+            epoch={alertsEpoch}
+            onOpen={onOpenAlert}
+          />
           <FotoBriefingBlock
             briefing={briefing}
             loading={loading}
@@ -183,7 +195,11 @@ export function FotoView({
                 baseCurrency={picture.baseCurrency}
                 onGoToObligaciones={onGoToObligaciones}
               />
-              <DebtFreeLine debts={debts} onSeed={onSeed} />
+              <DebtFreeLine
+                debts={debts}
+                onSeed={onSeed}
+                onGoToPlan={onGoToPlan}
+              />
             </div>
           )}
         </div>
@@ -199,7 +215,12 @@ export function FotoView({
       {/* Tendencia + metas */}
       <div className="grid gap-x-10 gap-y-10 lg:grid-cols-12">
         <div className="lg:col-span-7">
-          <CashflowForecastChart cashflow={cashflow} onImport={onImport} />
+          <CashflowForecastChart
+            cashflow={cashflow}
+            baseCurrency={picture.baseCurrency}
+            onImport={onImport}
+          />
+        
         </div>
         <div className="lg:col-span-5">
           <GoalsBlock

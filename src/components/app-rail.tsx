@@ -1,4 +1,5 @@
 import {
+  CalendarClock,
   ChartColumn,
   MessageCircle,
   Settings,
@@ -16,6 +17,7 @@ export type AppView =
   | "foto"
   | "movimiento"
   | "metas"
+  | "plan"
   | "obligaciones"
   | "ingresos"
   | "chat";
@@ -29,6 +31,7 @@ const NAV_ITEMS: {
   { view: "foto", label: "Foto", icon: Wallet, shortcut: "1" },
   { view: "movimiento", label: "Movimiento", icon: ChartColumn, shortcut: "2" },
   { view: "metas", label: "Metas", icon: Target, shortcut: "3" },
+  { view: "plan", label: "Plan", icon: CalendarClock, shortcut: "4" },
 ];
 
 type Props = {

@@ -12,7 +12,7 @@ type Handlers = {
   blocked?: boolean;
 };
 
-/** Atajos globales: ⌘B agente, ⌘1–5 vistas, ⌘I extracto, ⌘N registrar, ⌘, ajustes. */
+/** Atajos globales: ⌘B agente, ⌘1–6 vistas, ⌘I extracto, ⌘N registrar, ⌘, ajustes. */
 export function useAppShortcuts(handlers: Handlers) {
   const {
     onToggleAgent,
@@ -55,9 +55,13 @@ export function useAppShortcuts(handlers: Handlers) {
           break;
         case "4":
           e.preventDefault();
-          onNavigate("obligaciones");
+          onNavigate("plan");
           break;
         case "5":
+          e.preventDefault();
+          onNavigate("obligaciones");
+          break;
+        case "6":
           e.preventDefault();
           onNavigate("ingresos");
           break;

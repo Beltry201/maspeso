@@ -14,6 +14,7 @@ import { IngresosView } from "@/components/ingresos-view";
 import { MetasView } from "@/components/metas-view";
 import { MovimientoView } from "@/components/movimiento-view";
 import { ObligacionesView } from "@/components/obligaciones-view";
+import { PaymentPlanView } from "@/components/payment-plan-view";
 import { BaseCurrencySelect } from "@/components/base-currency-select";
 import { ShortcutsHint } from "@/components/shortcuts-hint";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -50,6 +51,11 @@ import type {
   MoneyPicture,
   Subscription,
 } from "@/lib/types";
+import {
+  openAlertAction,
+  runAlertsTick,
+  type Alert,
+} from "@/lib/alerts";
 import { isTauri } from "@tauri-apps/api/core";
 
 type LoadState =
@@ -68,6 +74,7 @@ const VIEW_TITLES: Record<AppView, string> = {
   foto: "Maspeso",
   movimiento: "Movimiento",
   metas: "Metas",
+  plan: "Plan de pagos",
   obligaciones: "Obligaciones",
   ingresos: "Ingresos",
   chat: "Agente",
@@ -89,6 +96,8 @@ export default function App() {
   const [connectionsEpoch, setConnectionsEpoch] = useState(0);
   const [pendingInterceptCount, setPendingInterceptCount] = useState(0);
   const [interceptEpoch, setInterceptEpoch] = useState(0);
+  const [ledgerEpoch, setLedgerEpoch] = useState(0);
+  const [alertsEpoch, setAlertsEpoch] = useState(0);
 
   const refresh = useCallback(async () => {
     await checkDbHealth();
@@ -99,6 +108,7 @@ export default function App() {
     ]);
     const picture = computeMoneyPicture(snap);
     setPendingInterceptCount(pending);
+    setLedgerEpoch((n) => n + 1);
     setState({
       status: "ready",
       picture,
@@ -124,11 +134,30 @@ export default function App() {
           const pending = await countPendingProposals();
           setPendingInterceptCount(pending);
           setInterceptEpoch((n) => n + 1);
+          setAlertsEpoch((n) => n + 1);
         })
         .catch(() => undefined);
     }, 5 * 60 * 1000);
     return () => window.clearInterval(id);
   }, [state.status]);
+
+  // Alertas N1: materializar agenda + entregar due al boot y cada ~15 min
+  useEffect(() => {
+    if (state.status !== "ready") return;
+    const tick = () => {
+      void runAlertsTick()
+        .then(() => setAlertsEpoch((n) => n + 1))
+        .catch(() => undefined);
+    };
+    tick();
+    const id = window.setInterval(tick, 15 * 60 * 1000);
+    const onFocus = () => tick();
+    window.addEventListener("focus", onFocus);
+    return () => {
+      window.clearInterval(id);
+      window.removeEventListener("focus", onFocus);
+    };
+  }, [state.status, ledgerEpoch]);
 
   useEffect(() => {
     let cancelled = false;
@@ -267,6 +296,22 @@ export default function App() {
     [setSettingsOpenTracked],
   );
 
+  const handleOpenAlert = useCallback(
+    (alert: Alert) => {
+      openAlertAction(alert, {
+        setView: (v) => navigate(v as AppView),
+        onSeed: (seed) => {
+          setAgentSeed(seed);
+          navigate("chat");
+        },
+        openSettings: (section) => openSettings(section as SettingsSection),
+        onGoToLiquidez: openImport,
+      });
+      setAlertsEpoch((n) => n + 1);
+    },
+    [navigate, openSettings, openImport],
+  );
+
   useAppShortcuts({
     onToggleAgent: toggleAgent,
     onNavigate: navigate,
@@ -335,12 +380,15 @@ export default function App() {
               cashflow={cashflow}
               debts={debts}
               subscriptions={subscriptions}
+              alertsEpoch={alertsEpoch}
+              onOpenAlert={handleOpenAlert}
               onTalk={() => navigate("chat")}
               onSeed={openAgentWith}
               onImport={openImport}
               onManualEntry={openManualEntry}
               onGoToGoals={() => navigate("metas")}
               onGoToObligaciones={() => navigate("obligaciones")}
+              onGoToPlan={() => navigate("plan")}
               onGoToIngresos={() => navigate("ingresos")}
               onGoToLiquidez={openImport}
             />
@@ -378,6 +426,14 @@ export default function App() {
                 )
               }
               onNewGoal={() => openAgentWith("new_goal")}
+            />
+          )}
+          {view === "plan" && (
+            <PaymentPlanView
+              cashflow={cashflow}
+              refreshKey={ledgerEpoch}
+              onSeed={openAgentWith}
+              onGoToMetas={() => navigate("metas")}
             />
           )}
           {view === "obligaciones" && (

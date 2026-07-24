@@ -2,8 +2,9 @@ import { useCallback, useRef, useState } from "react";
 import { Minus, Plus, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { computeCashflowForecast } from "@/lib/cashflow-forecast";
-import { formatMoney } from "@/lib/money";
+import { convertMinor, formatMoney, type FxRates } from "@/lib/money";
 import type { CashflowSnapshot } from "@/lib/cashflow";
+import type { Currency } from "@/lib/types";
 
 const W = 560;
 const H = 168;
@@ -27,11 +28,16 @@ function monthLong(period: string): string {
   }).format(new Date(y, m - 1, 1));
 }
 
-/** Compacto para ticks del eje Y. */
-function formatUsdAxis(cents: number): string {
-  const dollars = cents / 100;
-  const abs = Math.abs(dollars);
-  const sign = dollars < 0 ? "−" : dollars > 0 ? "+" : "";
+/** Compacto para ticks del eje Y (sin código de divisa). */
+function formatAxis(amountMinor: number, currency: Currency): string {
+  const amount = amountMinor / (currency === "COP" ? 1 : 100);
+  const abs = Math.abs(amount);
+  const sign = amount < 0 ? "−" : amount > 0 ? "+" : "";
+  if (abs >= 1_000_000) {
+    const m = abs / 1_000_000;
+    const rounded = m >= 10 ? Math.round(m) : Math.round(m * 10) / 10;
+    return `${sign}${rounded}M`;
+  }
   if (abs >= 1000) {
     const k = abs / 1000;
     const rounded = k >= 10 ? Math.round(k) : Math.round(k * 10) / 10;
@@ -60,22 +66,36 @@ function niceTicks(min: number, max: number, target = 4): number[] {
   return ticks;
 }
 
+function toBase(
+  usdCents: number,
+  baseCurrency: Currency,
+  rates: FxRates,
+): number {
+  return convertMinor(usdCents, "USD", baseCurrency, rates);
+}
+
 type ChartPoint = {
   periodMonth: string;
   kind: "history" | "projection";
-  baseUsdCents: number;
-  optimisticUsdCents?: number;
-  pessimisticUsdCents?: number;
+  baseMinor: number;
+  optimisticMinor?: number;
+  pessimisticMinor?: number;
 };
 
 type Props = {
   cashflow: CashflowSnapshot | null;
+  baseCurrency: Currency;
   onImport: () => void;
 };
 
-/** Neto acumulado real + proyección con banda pesimista/optimista (USD). */
-export function CashflowForecastChart({ cashflow, onImport }: Props) {
+/** Neto acumulado real + proyección con banda pesimista/optimista (divisa base). */
+export function CashflowForecastChart({
+  cashflow,
+  baseCurrency,
+  onImport,
+}: Props) {
   const forecast = cashflow ? computeCashflowForecast(cashflow) : null;
+  const rates: FxRates = cashflow?.rates ?? {};
   const svgRef = useRef<SVGSVGElement>(null);
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   /** Cuántos meses de historia visibles (desde el final). null = todos. */
@@ -84,7 +104,7 @@ export function CashflowForecastChart({ cashflow, onImport }: Props) {
   const [includeZero, setIncludeZero] = useState(false);
 
   const fullHistory = forecast?.history ?? [];
-  const projection = forecast?.projection ?? [];
+  const projectionRaw = forecast?.projection ?? [];
   const ready = Boolean(forecast?.ready);
 
   const minHist = Math.min(3, fullHistory.length || 3);
@@ -94,9 +114,19 @@ export function CashflowForecastChart({ cashflow, onImport }: Props) {
         Math.max(minHist, histVisible ?? fullHistory.length),
       )
     : 0;
-  const history = ready
+  const historyUsd = ready
     ? fullHistory.slice(fullHistory.length - visibleCount)
     : [];
+  const history = historyUsd.map((h) => ({
+    periodMonth: h.periodMonth,
+    cumMinor: toBase(h.cumUsdCents, baseCurrency, rates),
+  }));
+  const projection = projectionRaw.map((p) => ({
+    periodMonth: p.periodMonth,
+    baseMinor: toBase(p.baseUsdCents, baseCurrency, rates),
+    optimisticMinor: toBase(p.optimisticUsdCents, baseCurrency, rates),
+    pessimisticMinor: toBase(p.pessimisticUsdCents, baseCurrency, rates),
+  }));
   const atFullHistory = visibleCount >= fullHistory.length;
   const canZoomIn = ready && (includeZero || visibleCount > minHist);
   const canZoomOut = ready && (!atFullHistory || !includeZero);
@@ -106,14 +136,14 @@ export function CashflowForecastChart({ cashflow, onImport }: Props) {
         ...history.map((h) => ({
           periodMonth: h.periodMonth,
           kind: "history" as const,
-          baseUsdCents: h.cumUsdCents,
+          baseMinor: h.cumMinor,
         })),
         ...projection.map((p) => ({
           periodMonth: p.periodMonth,
           kind: "projection" as const,
-          baseUsdCents: p.baseUsdCents,
-          optimisticUsdCents: p.optimisticUsdCents,
-          pessimisticUsdCents: p.pessimisticUsdCents,
+          baseMinor: p.baseMinor,
+          optimisticMinor: p.optimisticMinor,
+          pessimisticMinor: p.pessimisticMinor,
         })),
       ]
     : [];
@@ -191,11 +221,8 @@ export function CashflowForecastChart({ cashflow, onImport }: Props) {
   const x = (i: number) => PAD_L + (i / Math.max(n - 1, 1)) * plotW;
 
   const values = [
-    ...history.map((h) => h.cumUsdCents),
-    ...projection.flatMap((p) => [
-      p.optimisticUsdCents,
-      p.pessimisticUsdCents,
-    ]),
+    ...history.map((h) => h.cumMinor),
+    ...projection.flatMap((p) => [p.optimisticMinor, p.pessimisticMinor]),
   ];
   const dataMin = Math.min(...values);
   const dataMax = Math.max(...values);
@@ -214,30 +241,30 @@ export function CashflowForecastChart({ cashflow, onImport }: Props) {
   const y = (v: number) => PAD_T + (1 - (v - yMin) / span) * plotH;
 
   const histPath = history
-    .map((h, i) => `${i === 0 ? "M" : "L"}${x(i)},${y(h.cumUsdCents)}`)
+    .map((h, i) => `${i === 0 ? "M" : "L"}${x(i)},${y(h.cumMinor)}`)
     .join(" ");
 
-  const lastCum = history[lastHistIdx].cumUsdCents;
+  const lastCum = history[lastHistIdx].cumMinor;
   const projIdx = (i: number) => lastHistIdx + 1 + i;
 
   const bandPath = [
     `M${x(lastHistIdx)},${y(lastCum)}`,
     ...projection.map(
-      (p, i) => `L${x(projIdx(i))},${y(p.optimisticUsdCents)}`,
+      (p, i) => `L${x(projIdx(i))},${y(p.optimisticMinor)}`,
     ),
     ...projection
       .slice()
       .reverse()
       .map(
         (p, i) =>
-          `L${x(projIdx(projection.length - 1 - i))},${y(p.pessimisticUsdCents)}`,
+          `L${x(projIdx(projection.length - 1 - i))},${y(p.pessimisticMinor)}`,
       ),
     "Z",
   ].join(" ");
 
   const basePath = [
     `M${x(lastHistIdx)},${y(lastCum)}`,
-    ...projection.map((p, i) => `L${x(projIdx(i))},${y(p.baseUsdCents)}`),
+    ...projection.map((p, i) => `L${x(projIdx(i))},${y(p.baseMinor)}`),
   ].join(" ");
 
   const lastProj = projection[projection.length - 1];
@@ -276,7 +303,7 @@ export function CashflowForecastChart({ cashflow, onImport }: Props) {
           </div>
         </div>
         <p className="text-xs text-muted-foreground">
-          acumulado · USD · banda pesimista–optimista
+          acumulado · {baseCurrency} · banda pesimista–optimista
         </p>
       </div>
 
@@ -286,7 +313,7 @@ export function CashflowForecastChart({ cashflow, onImport }: Props) {
           viewBox={`0 0 ${W} ${H}`}
           className="w-full cursor-crosshair"
           role="img"
-          aria-label={`Neto acumulado: ${formatMoney(lastCum, "USD")} hoy; en ${projection.length} meses entre ${formatMoney(lastProj.pessimisticUsdCents, "USD")} y ${formatMoney(lastProj.optimisticUsdCents, "USD")}`}
+          aria-label={`Neto acumulado: ${formatMoney(lastCum, baseCurrency)} hoy; en ${projection.length} meses entre ${formatMoney(lastProj.pessimisticMinor, baseCurrency)} y ${formatMoney(lastProj.optimisticMinor, baseCurrency)}`}
           onMouseMove={onMove}
           onMouseLeave={() => setHoverIdx(null)}
         >
@@ -313,7 +340,7 @@ export function CashflowForecastChart({ cashflow, onImport }: Props) {
                   style={{ fontSize: 9, fontVariantNumeric: "tabular-nums" }}
                   opacity={isZero ? 0.9 : 0.65}
                 >
-                  {formatUsdAxis(tick)}
+                  {formatAxis(tick, baseCurrency)}
                 </text>
               </g>
             );
@@ -347,7 +374,7 @@ export function CashflowForecastChart({ cashflow, onImport }: Props) {
             <circle
               key={h.periodMonth}
               cx={x(i)}
-              cy={y(h.cumUsdCents)}
+              cy={y(h.cumMinor)}
               r={hoverIdx === i ? 3.5 : 2}
               fill="var(--foreground)"
               opacity={hoverIdx === i ? 1 : 0.35}
@@ -367,7 +394,7 @@ export function CashflowForecastChart({ cashflow, onImport }: Props) {
               <circle
                 key={p.periodMonth}
                 cx={x(idx)}
-                cy={y(p.baseUsdCents)}
+                cy={y(p.baseMinor)}
                 r={hoverIdx === idx ? 3.5 : 2}
                 fill="var(--primary)"
                 opacity={hoverIdx === idx ? 1 : 0.45}
@@ -387,7 +414,7 @@ export function CashflowForecastChart({ cashflow, onImport }: Props) {
               />
               <circle
                 cx={x(hoverIdx)}
-                cy={y(hover.baseUsdCents)}
+                cy={y(hover.baseMinor)}
                 r={4.5}
                 fill="var(--background)"
                 stroke={
@@ -422,14 +449,14 @@ export function CashflowForecastChart({ cashflow, onImport }: Props) {
               {hover.kind === "projection" ? " · proy." : ""}
             </p>
             <p className="tabular mt-0.5 font-medium text-foreground">
-              {formatMoney(hover.baseUsdCents, "USD")}
+              {formatMoney(hover.baseMinor, baseCurrency)}
             </p>
             {hover.kind === "projection" &&
-              hover.pessimisticUsdCents != null &&
-              hover.optimisticUsdCents != null && (
+              hover.pessimisticMinor != null &&
+              hover.optimisticMinor != null && (
                 <p className="tabular mt-0.5 text-[11px] text-muted-foreground">
-                  {formatMoney(hover.pessimisticUsdCents, "USD")} –{" "}
-                  {formatMoney(hover.optimisticUsdCents, "USD")}
+                  {formatMoney(hover.pessimisticMinor, baseCurrency)} –{" "}
+                  {formatMoney(hover.optimisticMinor, baseCurrency)}
                 </p>
               )}
           </div>
@@ -439,12 +466,12 @@ export function CashflowForecastChart({ cashflow, onImport }: Props) {
       <div className="mt-1 flex justify-between pl-[2.6rem] text-[11px] text-muted-foreground">
         <span>{monthShort(history[0].periodMonth)}</span>
         <span className="font-medium text-foreground">
-          hoy · {formatMoney(lastCum, "USD")}
+          hoy · {formatMoney(lastCum, baseCurrency)}
         </span>
         <span>
           {monthShort(lastProj.periodMonth)} ·{" "}
-          {formatMoney(lastProj.pessimisticUsdCents, "USD")} a{" "}
-          {formatMoney(lastProj.optimisticUsdCents, "USD")}
+          {formatMoney(lastProj.pessimisticMinor, baseCurrency)} a{" "}
+          {formatMoney(lastProj.optimisticMinor, baseCurrency)}
         </span>
       </div>
     </section>
