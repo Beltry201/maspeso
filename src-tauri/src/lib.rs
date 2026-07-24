@@ -1,5 +1,11 @@
 use tauri_plugin_sql::{Migration, MigrationKind};
 
+mod email_imap;
+
+use email_imap::{
+    email_delete_secret, email_has_secret, email_store_secret, email_sync_imap, email_test_imap,
+};
+
 const DB_URL: &str = "sqlite:maspeso.db";
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -101,6 +107,24 @@ pub fn run() {
             sql: include_str!("../migrations/016_debt_instrument.sql"),
             kind: MigrationKind::Up,
         },
+        Migration {
+            version: 17,
+            description: "payment_strategy",
+            sql: include_str!("../migrations/017_payment_strategy.sql"),
+            kind: MigrationKind::Up,
+        },
+        Migration {
+            version: 18,
+            description: "email_intercept",
+            sql: include_str!("../migrations/018_email_intercept.sql"),
+            kind: MigrationKind::Up,
+        },
+        Migration {
+            version: 19,
+            description: "email_mailbox_instruments",
+            sql: include_str!("../migrations/019_email_mailbox_instruments.sql"),
+            kind: MigrationKind::Up,
+        },
     ];
 
     tauri::Builder::default()
@@ -113,6 +137,13 @@ pub fn run() {
         .plugin(tauri_plugin_http::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_biometry::init())
+        .invoke_handler(tauri::generate_handler![
+            email_store_secret,
+            email_delete_secret,
+            email_has_secret,
+            email_test_imap,
+            email_sync_imap,
+        ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

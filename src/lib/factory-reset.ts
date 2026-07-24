@@ -22,6 +22,9 @@ export async function factoryReset(): Promise<void> {
     "DELETE FROM foto_briefing",
     "DELETE FROM debt_payment",
     "DELETE FROM ledger_entry",
+    "DELETE FROM intercept_proposal",
+    "DELETE FROM email_message",
+    "DELETE FROM email_mailbox",
     "DELETE FROM import_batch",
     "DELETE FROM instrument",
     "DELETE FROM bank_account",
@@ -50,6 +53,12 @@ export async function factoryReset(): Promise<void> {
   try {
     if (await exists("statements", { baseDir: BaseDirectory.AppData })) {
       await remove("statements", {
+        baseDir: BaseDirectory.AppData,
+        recursive: true,
+      });
+    }
+    if (await exists("email-inbox", { baseDir: BaseDirectory.AppData })) {
+      await remove("email-inbox", {
         baseDir: BaseDirectory.AppData,
         recursive: true,
       });
