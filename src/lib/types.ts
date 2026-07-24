@@ -262,6 +262,35 @@ export type Instrument = {
   paymentStrategy: PaymentStrategy | null;
 };
 
+/** Modo del plan de pagos: vivo (recalcula) o fijo (montos congelados). */
+export type PaymentPlanMode = "live" | "fixed";
+
+/** Asignación mensual a una deuda dentro del plan. */
+export type PaymentPlanAllocation = {
+  debtId: string;
+  amountMinor: number;
+  currency: Currency;
+};
+
+/** Fila persistida (modo + snapshot fijo). mode null = aún no eligió. */
+export type PaymentPlanRow = {
+  mode: PaymentPlanMode | null;
+  lockedAt: string | null;
+  allocations: PaymentPlanAllocation[];
+  /** Ids de deuda en orden de prioridad del usuario (antes del avalanche). */
+  priorityDebtIds: string[];
+  /**
+   * Reserva mensual (COP) para vivir antes de abonos extra.
+   * null = default (mitad de lo libre tras obligaciones y metas comprometidas).
+   */
+  livingBufferCop: number | null;
+  goalId: string | null;
+  goalAmountMinor: number | null;
+  incomeAnchorCop: number | null;
+  freeAnchorCop: number | null;
+  updatedAt: string;
+};
+
 export type BankAccountWithInstruments = BankAccount & {
   instruments: Instrument[];
 };

@@ -48,27 +48,146 @@ export function paysInFull(note: string | null): boolean {
  * Tasa mensual (fracción) desde `interestNote` (texto libre).
  * "2,5% mensual" → 0.025 · "28.75% anual / E.A." → efectiva mensual ·
  * sin unidad: ≤5% se lee mensual (tarjetas CO ~2–3% m.v.), más alto anual.
- * Sin número ni "sin interés" → null (desconocida).
+ * "0% mensual" / "sin interés" / "interés fijo incluido" → 0.
+ * Interés fijo de contrato: "interés fijo 22494 en 24 meses sobre 80000"
+ * → (I/P)/N (tasa plana mensual equivalente, para proyección y avalanche).
+ * Sin número ni patrón reconocido → null (desconocida).
  */
 export function parseMonthlyRate(note: string | null): number | null {
   if (!note || !note.trim()) return null;
-  const match = note.match(/(\d+(?:[.,]\d+)?)\s*%/);
-  if (!match) {
-    return /sin inter[eé]s|no (?:genera|cobra|tiene) inter[eé]s/i.test(note)
-      ? 0
-      : null;
+  const n = note.trim();
+
+  // Porcentaje explícito (incluye "0% de interés").
+  const match = n.match(/(\d+(?:[.,]\d+)?)\s*%/);
+  if (match) {
+    const pct = Number(match[1].replace(",", "."));
+    if (!Number.isFinite(pct)) return null;
+    if (pct === 0) return 0;
+    const isMonthly = /mensual|al mes|\bm\.?\s?v\.?\b/i.test(n);
+    const isAnnual = /anual|a[ñn]o|\be\.?\s?a\.?\b/i.test(n);
+    if (isMonthly) return pct / 100;
+    if (isAnnual || pct > 5) return Math.pow(1 + pct / 100, 1 / 12) - 1;
+    return pct / 100;
   }
-  const pct = Number(match[1].replace(",", "."));
-  if (!Number.isFinite(pct)) return null;
-  if (pct === 0) return 0;
-  const isMonthly = /mensual|al mes|\bm\.?\s?v\.?\b/i.test(note);
-  const isAnnual = /anual|a[ñn]o|\be\.?\s?a\.?\b/i.test(note);
-  if (isMonthly) return pct / 100;
-  if (isAnnual || pct > 5) return Math.pow(1 + pct / 100, 1 / 12) - 1;
-  return pct / 100;
+
+  // Cero / sin interés (sin símbolo %).
+  if (
+    /sin\s+inter[eé]s|no\s+(?:genera|cobra|tiene)\s+inter[eé]s|cero\s+inter[eé]s|inter[eé]s\s*[:=]?\s*0(?:\D|$)|0\s+inter[eé]s|inter[eé]s\s+fijo\s+incluido|incluido\s+en\s+(?:la\s+)?cuota/i.test(
+      n,
+    )
+  ) {
+    return 0;
+  }
+
+  // Interés fijo de contrato (capital + interés total + plazo) → tasa plana mensual.
+  const flat = parseFlatInterest(n);
+  if (flat != null) return flat;
+
+  return null;
 }
 
-function monthsToPayoff(
+/** Parsea montos tipo 22.494 / 22494 / 22,494.50 (sin asumir decimales de divisa). */
+function parseLooseAmount(raw: string): number | null {
+  const t = raw.trim();
+  // 22.494.00 o 22,494.00 (miles + decimales)
+  if (/^\d{1,3}([.,]\d{3})+([.,]\d{1,2})?$/.test(t)) {
+    const normalized = t.replace(/[.,](?=\d{3}(\D|$))/g, "").replace(",", ".");
+    const n = Number(normalized);
+    return Number.isFinite(n) ? n : null;
+  }
+  const n = Number(t.replace(",", "."));
+  return Number.isFinite(n) ? n : null;
+}
+
+/**
+ * "interés fijo 22494 en 24 meses sobre 80000"
+ * "capital 80000 + interés 22494 en 24 meses"
+ * Prosa de contrato: "monto de $80,000" + "interés de $22,494" + "24 meses"
+ * → (interés/capital)/meses
+ */
+function parseFlatInterest(note: string): number | null {
+  const a = note.match(
+    /inter[eé]s\s+(?:fijo\s+)?(?:de\s+)?\$?\s*([\d.,]+)\s*(?:pesos|mxn|cop|usd)?[\s\S]{0,48}?(\d+)\s*meses[\s\S]{0,64}?(?:sobre|capital|monto)\s*(?:de\s+|del\s+)?\$?\s*([\d.,]+)/i,
+  );
+  if (a) {
+    const rate = flatRate(a[1], a[3], a[2]);
+    if (rate != null) return rate;
+  }
+
+  const b = note.match(
+    /(?:capital|monto)\s*(?:de\s+)?\$?\s*([\d.,]+)[\s\S]{0,80}?inter[eé]s\s+(?:fijo\s+)?(?:de\s+)?\$?\s*([\d.,]+)[\s\S]{0,48}?(\d+)\s*meses/i,
+  );
+  if (b) {
+    const rate = flatRate(b[2], b[1], b[3]);
+    if (rate != null) return rate;
+  }
+
+  // Prosa suelta de contrato (campos en cualquier orden dentro del mismo note).
+  const interestHit = note.match(
+    /inter[eé]s\s+(?:fijo\s+)?(?:de\s+)?\$?\s*([\d.,]+)/i,
+  );
+  const principalHit = note.match(
+    /(?:monto|capital)\s*(?:de\s+|del\s+)?\$?\s*([\d.,]+)/i,
+  );
+  const monthsHit = note.match(/(\d+)\s*meses/i);
+  if (interestHit && principalHit && monthsHit) {
+    const rate = flatRate(interestHit[1], principalHit[1], monthsHit[1]);
+    if (rate != null) return rate;
+  }
+
+  return null;
+}
+
+function flatRate(
+  interestRaw: string,
+  principalRaw: string,
+  monthsRaw: string,
+): number | null {
+  const interest = parseLooseAmount(interestRaw);
+  const principal = parseLooseAmount(principalRaw);
+  const months = Number(monthsRaw);
+  if (
+    interest == null ||
+    principal == null ||
+    !(principal > 0) ||
+    !(months > 0) ||
+    !Number.isFinite(months)
+  ) {
+    return null;
+  }
+  // Evitar confundir el 3% de mora con el interés total del contrato:
+  // si "interés" es un % pequeño ya lo manejó el matcher de %; aquí son montos.
+  if (interest > 0 && interest < 100 && principal > 1000) {
+    // Podría ser un % mal etiquetado; no inventar.
+    return null;
+  }
+  return interest / principal / months;
+}
+
+/**
+ * Nota parseable a partir de un contrato con interés fijo total.
+ * Ej: capital 80000, interés 22494, 24 meses → "1.17% mensual (interés fijo 22494 en 24 meses sobre 80000)"
+ */
+export function interestNoteFromFlatContract(input: {
+  principalMajor: number;
+  interestMajor: number;
+  months: number;
+}): string | null {
+  const { principalMajor, interestMajor, months } = input;
+  if (!(principalMajor > 0 && months > 0 && interestMajor >= 0)) return null;
+  if (interestMajor === 0) return "0% mensual (sin interés)";
+  const pct = (interestMajor / principalMajor / months) * 100;
+  const rounded = Math.round(pct * 100) / 100;
+  return `${rounded}% mensual (interés fijo ${interestMajor} en ${months} meses sobre ${principalMajor})`;
+}
+
+/** True si la nota declara tasa usable (incl. 0 / fijo / transactor). */
+export function hasUsableInterestNote(note: string | null): boolean {
+  if (paysInFull(note)) return true;
+  return parseMonthlyRate(note) != null;
+}
+
+export function monthsToPayoff(
   balanceMinor: number,
   paymentMinor: number,
   monthlyRate: number,
