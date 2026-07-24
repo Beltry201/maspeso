@@ -114,6 +114,30 @@ export async function confirmProposal(
   );
 
   await markProposalStatus(proposalId, "confirmed", ledgerEntryId);
+
+  try {
+    const { evaluateBalanceConfirm } = await import("../alerts");
+    const { expireAlertByDedupeKey } = await import("../alerts/store");
+    const { getInstrument } = await import("../import/accounts");
+    await expireAlertByDedupeKey(`intercept_pending:${proposalId}`);
+    if (p.instrument_id) {
+      const inst = await getInstrument(p.instrument_id);
+      if (inst) {
+        const delta =
+          p.direction === "in" ? p.amount_minor : -p.amount_minor;
+        await evaluateBalanceConfirm({
+          instrumentId: inst.id,
+          label: inst.label,
+          previousBalanceMinor: inst.balanceMinor,
+          deltaMinor: delta,
+          currency: p.currency as import("../types").Currency,
+        });
+      }
+    }
+  } catch {
+    /* noop */
+  }
+
   return { ledgerEntryId };
 }
 
@@ -128,6 +152,12 @@ export async function dismissProposal(proposalId: string): Promise<void> {
     throw new Error("Esta propuesta ya fue resuelta.");
   }
   await markProposalStatus(proposalId, "dismissed");
+  try {
+    const { expireAlertByDedupeKey } = await import("../alerts/store");
+    await expireAlertByDedupeKey(`intercept_pending:${proposalId}`);
+  } catch {
+    /* noop */
+  }
 }
 
 export async function updateProposalDraft(

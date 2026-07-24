@@ -13,6 +13,8 @@ export async function factoryReset(): Promise<void> {
 
   // Orden: hijos → padres (FKs). analytics_event → session; message → conversation; etc.
   const deletes = [
+    "DELETE FROM notification_delivery",
+    "DELETE FROM alert",
     "DELETE FROM analytics_event",
     "DELETE FROM analytics_session",
     "DELETE FROM analytics_meta",
@@ -20,6 +22,7 @@ export async function factoryReset(): Promise<void> {
     "DELETE FROM conversation",
     "DELETE FROM recommendation",
     "DELETE FROM foto_briefing",
+    "DELETE FROM payment_plan",
     "DELETE FROM debt_payment",
     "DELETE FROM ledger_entry",
     "DELETE FROM intercept_proposal",
@@ -44,6 +47,9 @@ export async function factoryReset(): Promise<void> {
 
   await db.execute(
     `INSERT INTO profile (id, base_currency, timezone) VALUES (1, 'COP', 'America/Bogota')`,
+  );
+  await db.execute(
+    `INSERT INTO payment_plan (id, mode, allocations_json) VALUES (1, NULL, '[]')`,
   );
   await db.execute(
     `INSERT INTO analytics_meta (id, install_id) VALUES (1, $1)`,

@@ -183,6 +183,33 @@ export async function ingestEmailMessage(input: {
     ],
   );
 
+  try {
+    const {
+      upsertInterceptPendingAlert,
+      deliverAlertNow,
+      listActiveAlerts,
+    } = await import("../alerts");
+    const bankHint = movement.parserKey?.includes("nequi")
+      ? "Nequi"
+      : movement.parserKey?.includes("bancolombia")
+        ? "Bancolombia"
+        : undefined;
+    await upsertInterceptPendingAlert({
+      proposalId,
+      label: movement.label,
+      amountMinor: movement.amountMinor,
+      currency: movement.currency,
+      bankHint,
+    });
+    const active = await listActiveAlerts();
+    const created = active.find(
+      (a) => a.dedupeKey === `intercept_pending:${proposalId}`,
+    );
+    if (created) await deliverAlertNow(created);
+  } catch {
+    /* alertas no deben tumbar el ingest */
+  }
+
   return {
     emailMessageId,
     proposalId,
