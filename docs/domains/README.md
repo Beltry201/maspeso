@@ -8,10 +8,12 @@ Un markdown por dominio. Patrón: tesis · modelo mental · captura mínima · a
 | [income.md](./income.md) | Salario e ingresos variables |
 | [receivables.md](./receivables.md) | Por cobrar |
 | [debts-credits.md](./debts-credits.md) | Deudas y créditos |
+| [payment-plan.md](./payment-plan.md) | Plan de pagos (ataque + fecha con estrategia) |
 | [subscriptions.md](./subscriptions.md) | Servicios / suscripciones |
 | [goals.md](./goals.md) | Metas |
 | [imports.md](./imports.md) | Import de extractos |
 | [email-intercept.md](./email-intercept.md) | Interceptor de movimientos por email |
+| [notifications.md](./notifications.md) | Alertas + notificaciones locales del OS |
 | [currencies.md](./currencies.md) | COP / USD / MXN |
 | [master-agent.md](./master-agent.md) | Agente maestro (estrella) |
 

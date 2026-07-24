@@ -112,7 +112,9 @@ Uso real y pulido: agente con cashflow + metas + multi-divisa. Sin fase numerada
 - **Hecho:** shell navegable post–Fase 4 — rail Foto · Movimiento · Metas + agente dockeado (reflow, sin overlay en desktop). Ver [`docs/ux/principles.md`](ux/principles.md).
 - **Decidido:** amarres contra el benchmark del Excel de presupuesto — plan vs real mensual, fecha "libre de deudas", cierre de mes. Ver [ADR 004](decisions/004-excel-como-ancla.md).
 - **Hecho:** amarre 2 — fecha "libre de deudas" derivada (`src/lib/debt-free.ts`): línea en la Foto bajo el orden de pago + tool `getDebtFreeProjection`. Si falta cuota/tasa, la línea pide lo que falta.
+- **Hecho:** Plan de pagos — vista rail (`payment-plan.ts` + modos vivo/fijo + avalanche). Spec: [`docs/domains/payment-plan.md`](domains/payment-plan.md).
 - **En spec:** interceptor de movimientos por email (IMAP local → bandeja → `ledger_entry`). Bancolombia + Nequi primero. Ver [ADR 005](decisions/005-email-interceptor.md) · [`docs/domains/email-intercept.md`](domains/email-intercept.md).
+- **En spec:** alertas y notificaciones locales (correo→transacción, próximo pago vía agenda OS, saldo, obligaciones). Sin push cloud. Ver [ADR 006](decisions/006-local-notifications.md) · [`docs/domains/notifications.md`](domains/notifications.md).
 - **En spec:** onboarding full-setup por chat (6 actos: persona → LLM → foto base → meta → movimiento → graduación + capa UX world-class). Ver [`docs/ux/onboarding.md`](ux/onboarding.md).
 
 ## Diferido indefinidamente

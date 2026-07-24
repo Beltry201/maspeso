@@ -11,6 +11,7 @@ Qué es y qué NO es Maspeso. Todo lo de la columna "NO es" se rechaza en diseñ
 | Asesor experto vía **agente IA** | El expertise está en el agente, no en formularios ni en el usuario |
 | Registro **manual asistido** | El agente ayuda a capturar ("¿cuánto te llega libre al mes?"), no hay sync bancario |
 | Captura por **email local** | Alertas transaccionales del banco en una carpeta IMAP que el usuario filtra; parseo en la máquina ([email-intercept](domains/email-intercept.md)). No es open banking |
+| **Notificaciones locales** | Avisos en el Notification Center del Mac (pagos, movimientos, saldo); agenda schedule-on-write. Sin push cloud ([notifications](domains/notifications.md) · [ADR 006](decisions/006-local-notifications.md)) |
 | Multi-divisa **COP + USD + MXN** | Consolidación en COP; monedas extranjeras de primera clase, no un hack |
 
 ## Qué NO es (explícito)
@@ -24,6 +25,7 @@ Qué es y qué NO es Maspeso. Todo lo de la columna "NO es" se rechaza en diseñ
 | Contabilidad / facturación freelance | "Por cobrar" es dinero esperado personal, no un módulo de invoicing |
 | Mega-formulario financiero | Filosofía central: captura mínima, el agente pregunta lo que falta |
 | SaaS con backend de datos financieros | Local-first. La única salida de datos es la llamada de inferencia del agente, minimizada |
+| Push remoto (APNs/FCM) de alertas financieras | Las notificaciones son locales en la máquina; no hay servidor de push ([ADR 006](decisions/006-local-notifications.md)) |
 
 ## Privacidad (default de producto)
 

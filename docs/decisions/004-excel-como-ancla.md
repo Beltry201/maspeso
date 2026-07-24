@@ -26,7 +26,7 @@ Copiar el contrato del Excel, no sus features. Tres amarres:
 | # | Amarre | Qué es | Qué NO es |
 |---|--------|--------|-----------|
 | 1 | **Plan vs real mensual** | Un bloque (Movimiento o Foto) con 3 números del mes: entró vs esperado · salió vs obligaciones · libre plan vs libre real. La desviación la comenta el agente. Los datos ya existen; solo falta confrontarlos | Matriz de presupuesto por categoría (mega-form prohibido) |
-| 2 | **Fecha "libre de deudas"** | Una línea derivada: "a este ritmo, libre de deudas en [mes año]". La calcula el agente con saldos, mínimos y tasas que ya conoce | Simulador de amortización en UI primaria (decisión cerrada en [debts-credits](../domains/debts-credits.md) que se mantiene) |
+| 2 | **Fecha "libre de deudas"** | Una línea en Foto: "a este ritmo…". La vista **Plan** reparte lo libre (avalanche, modos vivo/fijo) y proyecta la fecha *con estrategia* — ver [payment-plan](../domains/payment-plan.md) | Simulador de amortización / matriz Excel (sigue fuera) |
 | 3 | **Cierre de mes del agente** | Ritual al cambiar de mes: el briefing resume qué pasó vs plan, desviaciones y ajuste sugerido. Reemplaza las "notas del mes" del Excel y le da pulso al producto | Reporte contable ni notificación alarmista; tono según [ux/principles](../ux/principles.md) |
 
 El test de legibilidad ya existe como "una job por pantalla" ([ux/principles](../ux/principles.md)); este ADR lo refuerza: **todo lo que no responda la pregunta de su vista, sale de esa vista.**
@@ -35,7 +35,8 @@ El test de legibilidad ya existe como "una job por pantalla" ([ux/principles](..
 |-------|----------------------|-------------------------|
 | Foto | ¿Me alcanza y qué muevo primero? | RESULTADO + falta por presupuestar |
 | Movimiento | ¿A dónde se fue la plata? (y ¿cómo vs el plan?) | Transacciones + a dónde va mi dinero |
-| Obligaciones | ¿Qué pago, cuándo y en qué orden? | Calendario de facturas + hoja Deudas |
+| Plan | ¿Cuánto pago a cada deuda y cuándo quedo libre? | Hoja Deudas (ataque, no matriz) |
+| Obligaciones | ¿Qué pago este mes y ya lo marqué? | Calendario de facturas |
 | Ingresos | ¿Qué entra y qué tan seguro? | Sección Ingresos del mes |
 | Metas | ¿Cuánto aporto y cuándo llego? | Hoja Ahorros |
 

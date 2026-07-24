@@ -51,19 +51,22 @@ El saldo **no** se recalcula solo desde la suma de pagos: el usuario/agente decl
 ## Fecha "libre de deudas" (ADR 004, amarre 2)
 
 - Derivación determinística en `src/lib/debt-free.ts`: cada deuda se proyecta **en su propia moneda** al ritmo de su cuota actual (mínima/fija); la fecha es el máximo. Sin FX ni estrategia — es "a este ritmo", no un plan.
-- Tasa desde `interestNote` (texto libre): "2,5% mensual" · "28.75% anual/E.A." (→ efectiva mensual) · sin unidad: ≤5% se lee mensual, más alto anual · "sin interés"/"0%" → 0.
+- Tasa desde `interestNote` (texto libre): "2,5% mensual" · "28.75% anual/E.A." (→ efectiva mensual) · sin unidad: ≤5% se lee mensual, más alto anual · "sin interés"/"0%"/"0% mensual" → 0 · interés fijo de contrato: "interés fijo 22494 en 24 meses sobre 80000" → (I/P)/N.
 - Tarjeta **transactor** (el usuario paga el total cada mes, "la deja en 0"): `interestNote` "paga el total cada mes" → la proyección la trata como liquidada con el próximo pago (1 mes), sin exigir cuota ni tasa (`paysInFull` en `debt-free.ts`).
 - Instrumento crédito tiene `paymentStrategy` (`minimum` | `full` | `agent` | null): se captura al declarar la deuda (UI de cuentas o agente vía `set_instrument_balance`). `full` sincroniza la nota transactor a la deuda; `agent` = el agente propone el monto de pago cada mes anclado en lo libre.
 - Cuota sin declarar **no se inventa**: en Obligaciones se muestra "sin cuota" y en la foto contribuye 0 (antes se estimaba 3% del saldo con piso $50.000 — eliminado).
 - Si falta cuota o tasa → la línea dice **qué falta** en vez de inventar (seed al agente para capturarlo una deuda a la vez). Si una cuota no cubre sus intereses → estado "estancada".
-- UI: una línea bajo "Para pagar este mes" en la Foto (`DebtFreeLine`). Agente: `getDebtFreeProjection` lee el mismo número; nunca recalcula a mano.
+- UI: una línea bajo "Para pagar este mes" en la Foto (`DebtFreeLine`) + link a **Plan**. Agente: `getDebtFreeProjection` lee el mismo número; nunca recalcula a mano.
+- **Plan de pagos** (vista primaria): reparte lo libre con avalanche, modos vivo/fijo, countdown y curva. Spec: [payment-plan.md](./payment-plan.md). Tool `getPaymentPlan`.
+- Al guardar `interestNote`, debe ser parseable (`hasUsableInterestNote`); si no, la mutación falla con el formato esperado.
 
 ## Decisiones cerradas
 
 - Sin simulación de amortización completa en UI primaria (la fecha derivada no la contradice: es una línea, no un simulador).
 - Sin buró de crédito / Datacrédito.
 - Pagos son registro histórico; bajar saldo es explícito (`applyToBalance` o `update_debt`).
+- Avalanche es el default del motor de Plan; el usuario puede fijar `priorityDebtIds` (prioridad de vida: estudios, etc.) que van antes. Snowball solo vía agente en chat.
 
 ## Aún abiertos
 
-- Default avalanche vs snowball: el agente elige y explica; usuario puede pedir el otro.
+- Toggle avalanche/snowball en UI de Plan (fuera de v1).

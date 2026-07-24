@@ -191,7 +191,7 @@ sequenceDiagram
 ```
 
 - Poll: cada `poll_interval_sec` con app activa; al abrir app; manual "Sincronizar ahora".
-- Background agresivo: diferido (macOS suspende) — aceptable para v1.
+- Background agresivo (app cerrada): fase **N3** de [notifications](./notifications.md) / [ADR 006](../decisions/006-local-notifications.md) — LaunchAgent opt-in; no bloquea N1.
 - Dev shortcut: drop `.eml` en `AppData/email-inbox/` → mismo pipeline sin IMAP.
 
 ## Categorías
@@ -202,6 +202,10 @@ Mismas que [imports](./imports.md). Default si parser no infiere:
 - `in` → `other_income`
 
 `merchant_key` + catálogo existente (`merchants.ts`) para enriquecer antes de mostrar bandeja.
+
+## Notificaciones
+
+Una `intercept_proposal` en `pending` alimenta el kind `intercept_pending` del dominio de alertas ([notifications](./notifications.md) · [ADR 006](../decisions/006-local-notifications.md)): badge en Movimiento + OS inmediato mientras la app está abierta (fase N1). Sync IMAP con app cerrada = fase N3 (LaunchAgent), no confundir con la agenda de pagos.
 
 ## Agente
 

@@ -21,6 +21,7 @@ Cada vista tiene **un propósito**, un headline mental y una acción primaria.
 |----------|-----|
 | Foto del dinero | **Situación + briefing**: entender ahora y saber qué mover primero |
 | Movimiento | Ver cómo entra y sale la plata en los extractos |
+| Plan de pagos | **Cuánto pago a cada deuda y cuándo quedo libre** (ataque + countdown) |
 | Obligaciones | Ver deudas y suscripciones; marcar al día este mes |
 | Ingresos | Registrar y editar lo que entra (salario, proyectos, rentas) |
 | Shell / Ajustes | Preferencias, conexiones, perfil, privacidad |
@@ -28,11 +29,11 @@ Cada vista tiene **un propósito**, un headline mental y una acción primaria.
 | Metas | Trabajar las metas a fondo (aportar, ajustar plan) |
 | Edición puntual | Corregir un hecho que el agente pidió |
 
-La Foto es una **composición con jerarquía**, no un dashboard: ancla numérica (libre) + briefing del agente (firma) + bloques de apoyo (lo que entra, liquidez, orden de pago, visuales, todas las metas, acciones rápidas). "Lo que entra este mes" lista streams del plan y enlaza a Ingresos; "Para pagar este mes" lista solo las **pendientes** del mes en orden de ataque y enlaza a Obligaciones; las metas se listan todas pero el trabajo profundo sigue en Metas.
+La Foto es una **composición con jerarquía**, no un dashboard: ancla numérica (libre) + briefing del agente (firma) + bloques de apoyo (lo que entra, liquidez, orden de pago, visuales, todas las metas, acciones rápidas). "Lo que entra este mes" lista streams del plan y enlaza a Ingresos; "Para pagar este mes" lista solo las **pendientes** del mes en orden de ataque y enlaza a Obligaciones; la línea “a este ritmo” enlaza a Plan; las metas se listan todas pero el trabajo profundo sigue en Metas.
 
 Evitar dashboards-de-marketing con 6 KPI cards iguales en el primer viewport: los bloques tienen ritmo desigual y cada uno acciona.
 
-**Shell:** rail de navegación a la izquierda (Foto · Movimiento · Metas); el agente se dockea a la derecha en desktop y **reflowea** el canvas — nunca lo tapa con overlay. En ventana estrecha el agente vuelve a Sheet. Import y Ajustes son acciones secundarias del rail, no destinos. El canvas de la Foto es **ancho** (`max-w-6xl`, composición en bloques); las vistas de lectura siguen estrechas (`max-w-2xl`).
+**Shell:** rail de navegación a la izquierda (Foto · Movimiento · Metas · Plan); el agente se dockea a la derecha en desktop y **reflowea** el canvas — nunca lo tapa con overlay. En ventana estrecha el agente vuelve a Sheet. Import y Ajustes son acciones secundarias del rail, no destinos. El canvas de la Foto es **ancho** (`max-w-6xl`, composición en bloques); las vistas de lectura siguen estrechas (`max-w-2xl`).
 
 Ajustes (Sheet, `⌘,`): General (tema, idioma, versión) · Tú (perfil + carta al agente) · Conexiones · Integraciones · Feedback · Zona de peligro. Conexiones ya no es destino propio.
 
@@ -53,6 +54,7 @@ Ajustes (Sheet, `⌘,`): General (tema, idioma, versión) · Tú (perfil + carta
 | Superficie | Tono |
 |------------|------|
 | Foto del dinero | Sereno, números grandes, poco texto |
+| Plan de pagos | Esperanza calmada; countdown + asignación clara |
 | Chat agente | Humano, Sage+Caregiver (brief) |
 | Metas | Esperanzado contenido; progreso real |
 | Settings / privacidad | Sobrio, claro |

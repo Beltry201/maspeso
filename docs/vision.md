@@ -44,12 +44,13 @@ El loop es: **foto → diagnóstico → acción → foto mejor**. Si el usuario 
 | Fase | Oferta | Nota |
 |------|--------|------|
 | **v1 (base)** | Foto del dinero + agente (diagnóstico, prioridades) + metas + multi-divisa manual | Todo local; registro manual asistido por el agente |
-| **Posterior** | Import de extractos (CSV/PDF), recordatorios de pago, escenarios ("¿y si me voy del país?") | Sin open banking hasta que exista demanda real y regulación clara |
+| **En curso / spec** | Import de extractos, interceptor email, **alertas y recordatorios locales** (pagos, saldo, obligaciones) | OS Notification Center; sin push cloud. Ver [notifications](domains/notifications.md) · [ADR 006](decisions/006-local-notifications.md) |
+| **Posterior** | Escenarios ("¿y si me voy del país?") | Sin open banking hasta que exista demanda real y regulación clara |
 
 ## Cómo se mide el éxito
 
 - El usuario responde correctamente "¿me alcanza este mes?" en < 10 segundos dentro de la app.
 - Tiempo de onboarding a primera recomendación útil: < 5 minutos.
-- Retención mensual: el usuario vuelve porque el plan cambia con su realidad, no por notificaciones de culpa.
+- Retención mensual: el usuario vuelve porque el plan cambia con su realidad, no por notificaciones de culpa. Las alertas locales son accionables y sobrias ([notifications](domains/notifications.md)), nunca de culpa.
 
 Detalle de dominio: [`docs/domains/`](domains/) · Límites: [`product-boundaries.md`](product-boundaries.md)

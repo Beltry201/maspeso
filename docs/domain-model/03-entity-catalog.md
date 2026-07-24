@@ -13,6 +13,7 @@ Checklist para schema local. Atributos = mínimos; ampliar solo con requisito cl
 | **Subscription** | label, amount, currency, cycle, nextCharge?, active | create, pause, cancel, update | Profile |
 | **Goal** | title, targetAmount, currency, deadline?, status | create, update, complete, pause | GoalContribution |
 | **GoalContribution** | amount, currency, at, note? | add | Goal |
+| **PaymentPlan** | mode (live\|fixed), lockedAt?, allocations JSON, goalId?, goalAmount?, anchors | upsert, clear | Debt, Goal |
 | **ExchangeRate** | pair (USDCOP\|MXNCOP\|…), rate, asOf, source | upsert | Profile |
 
 ### Value objects (no tablas propias salvo necesidad)

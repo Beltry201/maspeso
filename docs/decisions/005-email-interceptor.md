@@ -50,6 +50,7 @@ Nota: [subscriptions](../domains/subscriptions.md) decía "no scrapers de email 
 - Auto-confirmación global por defecto (opt-in por regla).
 - Parser de SMS / notificaciones push.
 - Reemplazo de extractos mensuales (siguen disponibles).
+- Canal OS / agenda de recordatorios — ver [ADR 006](./006-local-notifications.md).
 
 ## Orden de implementación sugerido
 

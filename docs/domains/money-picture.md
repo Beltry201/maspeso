@@ -44,12 +44,13 @@ Para una foto útil hace falta al menos: un ingreso, liquidez opcional (saldos d
 | Lo que entra | Streams del plan (certain/likely); link a Ingresos |
 | Liquidez | Banco/instrumento · moneda · saldo · eq. COP; "sin saldo" pide declarar |
 | Orden de pago | Pendientes del mes en orden de ataque (`debtOrder` del briefing; fallback dueDay + monto) con fecha |
-| Libre de deudas | Línea bajo el orden de pago (ADR 004): fecha a ritmo de cuotas actuales, o qué falta (cuota/tasa) con seed al agente. Ver [debts-credits](debts-credits.md) |
+| Libre de deudas | Línea bajo el orden de pago (ADR 004): fecha a ritmo de cuotas actuales, o qué falta (cuota/tasa) con seed al agente. Link a [Plan](payment-plan.md) para el ataque con estrategia. Ver [debts-credits](debts-credits.md) |
 | Visuales | Año por delante: carga mensual de obligaciones (monto) + meses que se salen (cargo anual / deadline de meta) · tendencia neto acumulado con banda pesimista/optimista (percentiles 25/75 del histórico; sin predicción de mercado) |
 | Metas | **Todas** las activas, compactas; trabajo profundo sigue en Metas |
 | Acciones rápidas | Hablar · Traer extracto · Registrar movimiento · Registrar ingreso · Actualizar liquidez · Nueva meta |
 | Multi-divisa | Equivalente COP; monto original visible |
 | Canvas | Foto usa canvas ancho (`max-w-6xl`); vistas de lectura siguen estrechas |
+| Para hoy | Lista colapsable de alertas activas (pagos, saldo, digest); badge si hay pendientes. El briefing LLM **no** reemplaza esta cola — ver [notifications](./notifications.md) |
 
 ## Decisiones cerradas
 
@@ -58,3 +59,4 @@ Para una foto útil hace falta al menos: un ingreso, liquidez opcional (saldos d
 - El briefing es LLM cacheado, nunca bloquea el render del resto de la Foto.
 - Primer viewport ≠ lista de todas las entidades.
 - Hero por defecto: **libre** si hay ingresos del periodo; si no, placeholder + CTA al agente.
+- Alertas durables (`alert`) y canal OS viven en [notifications](./notifications.md); la Foto solo las superficie.
