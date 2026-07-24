@@ -33,6 +33,18 @@ export type DebtFreeProjection =
 const MAX_MONTHS = 600;
 
 /**
+ * Tarjeta transactor: el usuario paga el saldo total cada mes ("la dejo en 0").
+ * No genera intereses ni necesita cuota: se liquida con el próximo pago.
+ * Se declara en `interestNote`, ej. "paga el total cada mes".
+ */
+export function paysInFull(note: string | null): boolean {
+  if (!note) return false;
+  return /pag[ao]r?\s+(?:el\s+|al\s+)?(?:total|100\s*%|completo)|la\s+dej[ao]\s+en\s+0|transactor/i.test(
+    note,
+  );
+}
+
+/**
  * Tasa mensual (fracción) desde `interestNote` (texto libre).
  * "2,5% mensual" → 0.025 · "28.75% anual / E.A." → efectiva mensual ·
  * sin unidad: ≤5% se lee mensual (tarjetas CO ~2–3% m.v.), más alto anual.
@@ -78,6 +90,7 @@ export function projectDebtFree(
 
   const missing: DebtFreeMissing[] = [];
   for (const d of open) {
+    if (paysInFull(d.interestNote)) continue;
     const needs: DebtFreeNeed[] = [];
     if (d.minPaymentMinor == null || d.minPaymentMinor <= 0)
       needs.push("cuota");
@@ -89,6 +102,10 @@ export function projectDebtFree(
   const stalled: string[] = [];
   const perDebt: Array<{ id: string; label: string; months: number }> = [];
   for (const d of open) {
+    if (paysInFull(d.interestNote)) {
+      perDebt.push({ id: d.id, label: d.label, months: 1 });
+      continue;
+    }
     const months = monthsToPayoff(
       d.balanceMinor,
       d.minPaymentMinor!,

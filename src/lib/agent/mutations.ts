@@ -32,6 +32,7 @@ import {
   listBankAccounts,
   updateInstrumentDeclaration,
 } from "../import/accounts";
+import { createManualLedgerEntry } from "../import/manual-entry";
 import {
   convertMinor,
   DEFAULT_FX_RATES,
@@ -43,6 +44,7 @@ import type {
   Currency,
   Debt,
   DebtKind,
+  EntryDirection,
   Goal,
   GoalStatus,
   IncomeCertainty,
@@ -50,6 +52,7 @@ import type {
   IncomeKind,
   IncomeStream,
   Instrument,
+  PaymentStrategy,
   Subscription,
   SubscriptionCycle,
 } from "../types";
@@ -93,6 +96,9 @@ export type MutationAction =
       currency?: Currency;
       /** Saldo original al abrir la deuda; default = balanceMinor. */
       originalBalanceMinor?: number | null;
+      /** Tasa en texto libre: "2.5% mensual", "28% EA", "sin interés". */
+      interestNote?: string | null;
+      dueDay?: number | null;
     }
   | {
       op: "update_debt";
@@ -102,6 +108,9 @@ export type MutationAction =
       originalBalanceMinor?: number | null;
       minPaymentMinor?: number | null;
       currency?: Currency;
+      /** Tasa en texto libre: "2.5% mensual", "28% EA", "sin interés". */
+      interestNote?: string | null;
+      dueDay?: number | null;
     }
   | { op: "archive_debt"; id: string }
   | {
@@ -160,6 +169,19 @@ export type MutationAction =
   | { op: "add_contribution"; id: string; amountMinor: number; note?: string }
   | { op: "set_goal_status"; id: string; status: GoalStatus }
   | {
+      /** Registra un movimiento real en el historial (transferencia, compra, pago). */
+      op: "add_movement";
+      label: string;
+      amountMinor: number;
+      direction: EntryDirection;
+      /** id de instrumento o "banco instrumento"; null = efectivo. */
+      instrumentId?: string | null;
+      /** Moneda del movimiento. Con instrumento se fuerza a la de la cuenta. */
+      currency?: Currency;
+      /** YYYY-MM-DD; default hoy. */
+      bookedAt?: string;
+    }
+  | {
       op: "set_instrument_balance";
       /** id de instrumento, o referencia tipo "Bancolombia débito". */
       id: string;
@@ -178,6 +200,8 @@ export type MutationAction =
       productLabel?: string | null;
       /** Tasas, beneficios y contexto del producto (tras webSearch). */
       productContext?: string | null;
+      /** Crédito: cómo la paga — minimum | full (la deja en 0) | agent (sugerir monto). */
+      paymentStrategy?: PaymentStrategy | null;
     };
 
 export type PendingChange = {
@@ -206,6 +230,19 @@ const CERTAINTY = new Set(["certain", "likely", "variable"]);
 const CYCLE = new Set(["weekly", "monthly", "yearly"]);
 const CURRENCY = new Set(["COP", "USD", "MXN"]);
 const GOAL_STATUS = new Set(["active", "paused", "completed"]);
+const PAYMENT_STRATEGY = new Set(["minimum", "full", "agent"]);
+
+/**
+ * Minúsculas sin tildes/diacríticos, para matching tolerante:
+ * "Matrícula Tec" == "matricula tec". El LLM y el usuario no siempre
+ * coinciden en ortografía.
+ */
+function fold(s: string): string {
+  return s
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "");
+}
 
 /** Resuelve ingreso por UUID o por nombre. */
 export async function findIncome(ref: string): Promise<IncomeStream | null> {
@@ -215,13 +252,12 @@ export async function findIncome(ref: string): Promise<IncomeStream | null> {
   if (byId) return byId;
 
   const incomes = await listActiveIncome();
-  const needle = trimmed.toLowerCase();
-  const exact = incomes.find((i) => i.label.toLowerCase() === needle);
+  const needle = fold(trimmed);
+  const exact = incomes.find((i) => fold(i.label) === needle);
   if (exact) return exact;
   const partial = incomes.find(
     (i) =>
-      i.label.toLowerCase().includes(needle) ||
-      needle.includes(i.label.toLowerCase()),
+      fold(i.label).includes(needle) || needle.includes(fold(i.label)),
   );
   return partial ?? null;
 }
@@ -231,10 +267,8 @@ async function findIncomeInText(
 ): Promise<IncomeStream | null> {
   if (!text?.trim()) return null;
   const incomes = await listActiveIncome();
-  const lower = text.toLowerCase();
-  return (
-    incomes.find((i) => lower.includes(i.label.toLowerCase())) ?? null
-  );
+  const hay = fold(text);
+  return incomes.find((i) => hay.includes(fold(i.label))) ?? null;
 }
 
 /** Resuelve deuda por UUID o por nombre (el LLM a menudo manda el label). */
@@ -245,13 +279,12 @@ export async function findDebt(ref: string): Promise<Debt | null> {
   if (byId) return byId;
 
   const debts = await listActiveDebts();
-  const needle = trimmed.toLowerCase();
-  const exact = debts.find((d) => d.label.toLowerCase() === needle);
+  const needle = fold(trimmed);
+  const exact = debts.find((d) => fold(d.label) === needle);
   if (exact) return exact;
   const partial = debts.find(
     (d) =>
-      d.label.toLowerCase().includes(needle) ||
-      needle.includes(d.label.toLowerCase()),
+      fold(d.label).includes(needle) || needle.includes(fold(d.label)),
   );
   return partial ?? null;
 }
@@ -265,13 +298,12 @@ export async function findSubscription(
   if (byId) return byId;
 
   const subs = await listActiveSubscriptions();
-  const needle = trimmed.toLowerCase();
-  const exact = subs.find((s) => s.label.toLowerCase() === needle);
+  const needle = fold(trimmed);
+  const exact = subs.find((s) => fold(s.label) === needle);
   if (exact) return exact;
   const partial = subs.find(
     (s) =>
-      s.label.toLowerCase().includes(needle) ||
-      needle.includes(s.label.toLowerCase()),
+      fold(s.label).includes(needle) || needle.includes(fold(s.label)),
   );
   return partial ?? null;
 }
@@ -280,10 +312,10 @@ export async function findSubscription(
 async function findDebtInText(text?: string | null): Promise<Debt | null> {
   if (!text?.trim()) return null;
   const debts = await listActiveDebts();
-  const hay = text.toLowerCase();
+  const hay = fold(text);
   // Preferir el nombre más largo que aparezca (evita matches cortos)
   const hits = debts
-    .filter((d) => hay.includes(d.label.toLowerCase()))
+    .filter((d) => hay.includes(fold(d.label)))
     .sort((a, b) => b.label.length - a.label.length);
   return hits[0] ?? null;
 }
@@ -291,9 +323,9 @@ async function findDebtInText(text?: string | null): Promise<Debt | null> {
 async function findSubInText(text?: string | null): Promise<Subscription | null> {
   if (!text?.trim()) return null;
   const subs = await listActiveSubscriptions();
-  const hay = text.toLowerCase();
+  const hay = fold(text);
   const hits = subs
-    .filter((s) => hay.includes(s.label.toLowerCase()))
+    .filter((s) => hay.includes(fold(s.label)))
     .sort((a, b) => b.label.length - a.label.length);
   return hits[0] ?? null;
 }
@@ -306,13 +338,12 @@ export async function findGoal(ref: string): Promise<Goal | null> {
   if (byId) return byId;
 
   const goals = await listGoals();
-  const needle = trimmed.toLowerCase();
-  const exact = goals.find((g) => g.title.toLowerCase() === needle);
+  const needle = fold(trimmed);
+  const exact = goals.find((g) => fold(g.title) === needle);
   if (exact) return exact;
   const partial = goals.find(
     (g) =>
-      g.title.toLowerCase().includes(needle) ||
-      needle.includes(g.title.toLowerCase()),
+      fold(g.title).includes(needle) || needle.includes(fold(g.title)),
   );
   return partial ?? null;
 }
@@ -320,9 +351,9 @@ export async function findGoal(ref: string): Promise<Goal | null> {
 async function findGoalInText(text?: string | null): Promise<Goal | null> {
   if (!text?.trim()) return null;
   const goals = await listGoals();
-  const hay = text.toLowerCase();
+  const hay = fold(text);
   const hits = goals
-    .filter((g) => hay.includes(g.title.toLowerCase()))
+    .filter((g) => hay.includes(fold(g.title)))
     .sort((a, b) => b.title.length - a.title.length);
   return hits[0] ?? null;
 }
@@ -367,11 +398,11 @@ async function findInstrument(ref: string): Promise<InstrumentHit | null> {
   const byId = hits.find((h) => h.instrument.id === trimmed);
   if (byId) return byId;
 
-  const needle = trimmed.toLowerCase();
+  const needle = fold(trimmed);
   const scored = hits
     .map((h) => {
-      const inst = h.account.institution.toLowerCase();
-      const label = h.instrument.label.toLowerCase();
+      const inst = fold(h.account.institution);
+      const label = fold(h.instrument.label);
       const full = `${inst} ${label}`;
       let score = 0;
       if (needle === full || full === needle) score = 3;
@@ -593,6 +624,33 @@ export async function canonicalizeMutation(
       }
       return { ok: true, action: { ...action, id: goal.id } };
     }
+    case "add_movement": {
+      // Sin instrumento = efectivo; no hay nada que resolver.
+      if (action.instrumentId == null) {
+        return { ok: true, action: { ...action, instrumentId: null } };
+      }
+      const hit = await findInstrument(action.instrumentId);
+      if (!hit) {
+        const names = (await listAllInstruments())
+          .map(instrumentDisplay)
+          .join(", ");
+        return {
+          ok: false,
+          error: names
+            ? `Cuenta no encontrada. Disponibles: ${names}. Usa el id de listAccounts, "banco instrumento", o null para efectivo.`
+            : "No hay cuentas de banco. Usa instrumentId null (efectivo) o crea la cuenta primero.",
+        };
+      }
+      // El movimiento vive en la moneda de la cuenta.
+      return {
+        ok: true,
+        action: {
+          ...action,
+          instrumentId: hit.instrument.id,
+          currency: hit.account.currency,
+        },
+      };
+    }
     case "set_instrument_balance": {
       const hit =
         (await findInstrument(action.id)) ??
@@ -705,6 +763,8 @@ export function describeMutation(action: MutationAction): string {
         action.minPaymentMinor != null
           ? `cuota ${formatMoney(action.minPaymentMinor, ccy)}`
           : null,
+        action.interestNote ? `tasa ${action.interestNote}` : null,
+        action.dueDay != null ? `paga día ${action.dueDay}` : null,
         action.currency ? action.currency : null,
         action.label ? `nombre "${action.label}"` : null,
       ].filter(Boolean);
@@ -766,6 +826,12 @@ export function describeMutation(action: MutationAction): string {
             : "Reactivar meta";
       return label;
     }
+    case "add_movement": {
+      const verb = action.direction === "in" ? "Entra" : "Sale";
+      return `${verb} ${formatMoney(action.amountMinor, action.currency ?? "COP")} · "${action.label}"${
+        action.bookedAt ? ` · ${action.bookedAt}` : ""
+      }`;
+    }
     case "set_instrument_balance": {
       if (action.balanceMinor == null && !action.productLabel) {
         return "Borrar saldo / deuda de la cuenta";
@@ -781,6 +847,13 @@ export function describeMutation(action: MutationAction): string {
           ? `corte día ${action.statementCloseDay}`
           : null,
         action.productLabel ? action.productLabel : null,
+        action.paymentStrategy === "full"
+          ? "la deja en 0"
+          : action.paymentStrategy === "minimum"
+            ? "paga la mínima"
+            : action.paymentStrategy === "agent"
+              ? "el agente sugiere el pago"
+              : null,
       ].filter(Boolean);
       return bits.length
         ? `Cuenta → ${bits.join(" · ")}`
@@ -876,6 +949,8 @@ export async function applyMutation(
           currency: act.currency ?? "COP",
           minPaymentMinor: act.minPaymentMinor ?? null,
           originalBalanceMinor: act.originalBalanceMinor ?? null,
+          interestNote: act.interestNote ?? null,
+          dueDay: act.dueDay ?? null,
         });
         return {
           ok: true,
@@ -891,6 +966,8 @@ export async function applyMutation(
           originalBalanceMinor: act.originalBalanceMinor,
           minPaymentMinor: act.minPaymentMinor,
           currency: act.currency,
+          interestNote: act.interestNote,
+          dueDay: act.dueDay,
         });
         const shown = act.label ?? current.label;
         const ccy = act.currency ?? current.currency;
@@ -1066,6 +1143,32 @@ export async function applyMutation(
               : "reactivada";
         return { ok: true, message: `Meta "${current.title}" ${verb}.` };
       }
+      case "add_movement": {
+        const hit =
+          act.instrumentId != null
+            ? await findInstrument(act.instrumentId)
+            : null;
+        if (act.instrumentId != null && !hit) {
+          return { ok: false, error: "Cuenta no encontrada" };
+        }
+        const currency =
+          hit?.account.currency ?? act.currency ?? "COP";
+        await createManualLedgerEntry({
+          label: act.label,
+          amountMinor: act.amountMinor,
+          currency,
+          direction: act.direction,
+          instrumentId: hit?.instrument.id ?? null,
+          bookedAt: act.bookedAt,
+        });
+        const place = hit ? instrumentDisplay(hit) : "Efectivo";
+        return {
+          ok: true,
+          message: `Movimiento registrado: ${
+            act.direction === "in" ? "entró" : "salió"
+          } ${formatMoney(act.amountMinor, currency)} · "${act.label}" · ${place}.`,
+        };
+      }
       case "set_instrument_balance": {
         const hit = await findInstrument(act.id);
         if (!hit) return { ok: false, error: "Cuenta no encontrada" };
@@ -1078,6 +1181,7 @@ export async function applyMutation(
           statementCloseDay: act.statementCloseDay,
           productLabel: act.productLabel,
           productContext: act.productContext,
+          paymentStrategy: act.paymentStrategy,
         });
         if (hit.instrument.kind === "credit") {
           const { syncCreditInstrumentDebt } = await import(
@@ -1105,6 +1209,10 @@ export async function applyMutation(
               act.productContext !== undefined
                 ? act.productContext
                 : hit.instrument.productContext,
+            paymentStrategy:
+              act.paymentStrategy !== undefined
+                ? act.paymentStrategy
+                : hit.instrument.paymentStrategy,
           };
           await syncCreditInstrumentDebt(hit.account, refreshed);
         }
@@ -1295,6 +1403,8 @@ export function parseMutationAction(
             ? minPaymentMinor
             : null,
         originalBalanceMinor,
+        interestNote: parseInterestNote(raw.interestNote),
+        dueDay: parseDayOfMonth(raw.dueDay, num),
       };
     }
     case "update_debt": {
@@ -1322,6 +1432,8 @@ export function parseMutationAction(
             ? null
             : (num(raw.minPaymentMinor) ?? undefined),
         currency,
+        interestNote: parseInterestNote(raw.interestNote),
+        dueDay: parseDayOfMonth(raw.dueDay, num),
       };
     }
     case "archive_debt": {
@@ -1497,6 +1609,41 @@ export function parseMutationAction(
       if (!ref || !status) return null;
       return { op, id: ref, status };
     }
+    case "add_movement": {
+      const label = typeof raw.label === "string" ? raw.label.trim() : "";
+      const amountMinor = num(raw.amountMinor);
+      const direction =
+        raw.direction === "in" || raw.direction === "out"
+          ? raw.direction
+          : null;
+      if (!label || amountMinor == null || amountMinor <= 0 || !direction) {
+        return null;
+      }
+      const instrumentId =
+        raw.instrumentId === null
+          ? null
+          : typeof raw.instrumentId === "string" && raw.instrumentId.trim()
+            ? raw.instrumentId.trim()
+            : null;
+      const currency =
+        typeof raw.currency === "string" && CURRENCY.has(raw.currency)
+          ? (raw.currency as Currency)
+          : undefined;
+      const bookedAt =
+        typeof raw.bookedAt === "string" &&
+        /^\d{4}-\d{2}-\d{2}$/.test(raw.bookedAt.trim())
+          ? raw.bookedAt.trim()
+          : undefined;
+      return {
+        op,
+        label,
+        amountMinor,
+        direction,
+        instrumentId,
+        currency,
+        bookedAt,
+      };
+    }
     case "set_instrument_balance": {
       const id = typeof raw.id === "string" ? raw.id.trim() : "";
       const labelRef =
@@ -1527,6 +1674,13 @@ export function parseMutationAction(
           : typeof raw.productContext === "string"
             ? raw.productContext.trim() || null
             : undefined;
+      const paymentStrategy =
+        raw.paymentStrategy === null
+          ? null
+          : typeof raw.paymentStrategy === "string" &&
+              PAYMENT_STRATEGY.has(raw.paymentStrategy)
+            ? (raw.paymentStrategy as PaymentStrategy)
+            : undefined;
       if (raw.balanceMinor === null) {
         return {
           op,
@@ -1537,6 +1691,7 @@ export function parseMutationAction(
           statementCloseDay,
           productLabel,
           productContext,
+          paymentStrategy,
         };
       }
       const balanceMinor = num(raw.balanceMinor);
@@ -1550,11 +1705,30 @@ export function parseMutationAction(
         statementCloseDay,
         productLabel,
         productContext,
+        paymentStrategy,
       };
     }
     default:
       return null;
   }
+}
+
+/** null borra la tasa; string no vacío la guarda; cualquier otra cosa se ignora. */
+function parseInterestNote(raw: unknown): string | null | undefined {
+  if (raw === null) return null;
+  if (typeof raw === "string") return raw.trim() || undefined;
+  return undefined;
+}
+
+/** Día 1–31; null borra; inválido se ignora. */
+function parseDayOfMonth(
+  raw: unknown,
+  num: (v: unknown) => number | null,
+): number | null | undefined {
+  if (raw === undefined) return undefined;
+  if (raw === null) return null;
+  const d = num(raw);
+  return d != null && d >= 1 && d <= 31 ? d : undefined;
 }
 
 /** Acepta YYYY-MM-DD; cualquier otra cosa → null (sin fecha). */

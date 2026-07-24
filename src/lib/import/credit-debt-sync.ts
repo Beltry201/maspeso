@@ -64,7 +64,11 @@ export async function syncCreditInstrumentDebt(
 
   const label = creditDebtLabel(account.institution, instrument);
   const dueDay = instrument.paymentDueDay;
-  const interestNote = interestFromContext(instrument.productContext);
+  // "full" = transactor: la nota le dice a la proyección que se liquida con el próximo pago.
+  const interestNote =
+    instrument.paymentStrategy === "full"
+      ? "paga el total cada mes"
+      : interestFromContext(instrument.productContext);
   const db = await getDb();
 
   if (existingId) {

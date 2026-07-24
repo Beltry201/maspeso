@@ -176,9 +176,8 @@ export function computeMoneyPicture(input: {
     );
 
   const debtObligations = debts.map((d) => {
-    const payment =
-      d.minPaymentMinor ??
-      Math.max(Math.round(d.balanceMinor * 0.03), d.currency === "COP" ? 50_000 : 500);
+    // Sin cuota declarada no se inventa: contribuye 0 y el agente la captura.
+    const payment = d.minPaymentMinor ?? 0;
     const amountMinorCop = toBaseMinor(payment, d.currency, base, rates);
     return {
       id: d.id,

@@ -58,6 +58,63 @@ export type CashflowSnapshot = {
 
 const CURRENCY_ORDER: Currency[] = ["COP", "USD", "MXN"];
 
+/** Un movimiento individual para la tabla (moneda original, sin consolidar). */
+export type LedgerMovement = {
+  id: string;
+  bookedAt: string;
+  periodMonth: string;
+  label: string;
+  category: string;
+  categoryLabel: string;
+  direction: EntryDirection;
+  amountMinor: number;
+  currency: Currency;
+  /** "Banco · Instrumento" o "Efectivo" si no tiene instrumento. */
+  account: string;
+};
+
+type MovementRow = {
+  id: string;
+  booked_at: string;
+  period_month: string;
+  label: string;
+  category: string;
+  direction: EntryDirection;
+  amount_minor: number;
+  currency: Currency;
+  instrument_label: string | null;
+  institution: string | null;
+};
+
+/** Movimientos individuales, más recientes primero (para la tabla de Movimiento). */
+export async function listRecentEntries(): Promise<LedgerMovement[]> {
+  const db = await getDb();
+  const rows = await db.select<MovementRow[]>(
+    `SELECT e.id, e.booked_at, e.period_month, e.label, e.category,
+            e.direction, e.amount_minor, e.currency,
+            i.label AS instrument_label, b.institution
+     FROM ledger_entry e
+     LEFT JOIN instrument i ON i.id = e.instrument_id
+     LEFT JOIN bank_account b ON b.id = i.bank_account_id
+     WHERE e.excluded = 0
+     ORDER BY e.booked_at DESC, e.id DESC`,
+  );
+  return rows.map((r) => ({
+    id: r.id,
+    bookedAt: r.booked_at,
+    periodMonth: r.period_month,
+    label: r.label,
+    category: r.category,
+    categoryLabel: categoryLabel(r.category),
+    direction: r.direction,
+    amountMinor: r.amount_minor,
+    currency: r.currency,
+    account: r.institution
+      ? `${r.institution}${r.instrument_label ? ` · ${r.instrument_label}` : ""}`
+      : "Efectivo",
+  }));
+}
+
 function emptyByCurrency(): CashflowByCurrency {
   return {};
 }

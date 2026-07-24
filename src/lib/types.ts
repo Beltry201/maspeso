@@ -222,6 +222,13 @@ export type MoneyPicture = {
 
 export type InstrumentKind = "debit" | "credit" | "wallet";
 
+/**
+ * Cómo paga el usuario un instrumento crédito:
+ * minimum = cuota mínima · full = la deja en 0 cada mes (transactor) ·
+ * agent = el agente sugiere el monto. null = aún no se pregunta.
+ */
+export type PaymentStrategy = "minimum" | "full" | "agent";
+
 export type BankAccount = {
   id: string;
   institution: string;
@@ -251,6 +258,8 @@ export type Instrument = {
   productLabel: string | null;
   /** Notas del producto: tasas, beneficios, contexto (suele venir del agente + webSearch). */
   productContext: string | null;
+  /** Solo crédito: cómo la paga el usuario. */
+  paymentStrategy: PaymentStrategy | null;
 };
 
 export type BankAccountWithInstruments = BankAccount & {
@@ -350,4 +359,57 @@ export type Recommendation = {
   payload: unknown;
   status: "open" | "accepted" | "dismissed";
   createdAt: string;
+};
+
+export type EmailParseStatus = "pending" | "parsed" | "ignored" | "failed";
+
+export type InterceptProposalStatus =
+  | "pending"
+  | "auto_confirmed"
+  | "confirmed"
+  | "dismissed"
+  | "duplicate";
+
+export type LedgerSourceKind = "import" | "manual" | "email";
+
+export type EmailMailbox = {
+  id: string;
+  label: string;
+  imapHost: string | null;
+  imapPort: number;
+  imapUser: string | null;
+  folderPath: string;
+  /** @deprecated usar instrumentIds */
+  instrumentId: string | null;
+  instrumentIds: string[];
+  lastUid: number | null;
+  pollIntervalSec: number;
+  enabled: boolean;
+  createdAt: string;
+};
+
+export type InterceptProposal = {
+  id: string;
+  emailMessageId: string;
+  status: InterceptProposalStatus;
+  instrumentId: string | null;
+  bookedAt: string;
+  periodMonth: string;
+  direction: EntryDirection;
+  amountMinor: number;
+  currency: Currency;
+  category: string;
+  label: string;
+  rawDescription: string | null;
+  merchantKey: string | null;
+  isSubscription: boolean;
+  confidence: number;
+  dedupeKey: string;
+  ledgerEntryId: string | null;
+  createdAt: string;
+  resolvedAt: string | null;
+  /** Enriquecido en listados. */
+  subject?: string | null;
+  fromAddress?: string | null;
+  parserKey?: string | null;
 };

@@ -29,8 +29,8 @@ export async function createManualLedgerEntry(
   await db.execute(
     `INSERT INTO ledger_entry
       (id, batch_id, period_month, booked_at, direction, amount_minor, currency,
-       category, label, raw_description, merchant_key, is_subscription, subscription_id, instrument_id, excluded)
-     VALUES ($1, NULL, $2, $3, $4, $5, $6, $7, $8, $9, NULL, 0, NULL, $10, 0)`,
+       category, label, raw_description, merchant_key, is_subscription, subscription_id, instrument_id, excluded, source_kind)
+     VALUES ($1, NULL, $2, $3, $4, $5, $6, $7, $8, $9, NULL, 0, NULL, $10, 0, 'manual')`,
     [
       id,
       periodMonth,

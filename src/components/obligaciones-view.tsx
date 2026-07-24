@@ -119,6 +119,12 @@ export function ObligacionesView({
   const [confirmDelete, setConfirmDelete] = useState<ConfirmDelete>(null);
   const empty = debts.length === 0 && subscriptions.length === 0;
 
+  // Las tarjetas se comportan distinto: deuda a la fecha + corte/pago, no cuota fija.
+  const cards = debts.filter(
+    (d) => d.kind === "credit_card" || d.instrumentId != null,
+  );
+  const loans = debts.filter((d) => !cards.includes(d));
+
   return (
     <section className="flex flex-col gap-10 py-2">
       {empty && (
@@ -158,12 +164,46 @@ export function ObligacionesView({
 
       {!empty && (
         <>
+          {cards.length > 0 && (
+            <div>
+              <div className="mb-4">
+                <p className="text-sm font-medium text-foreground">
+                  Tarjetas de crédito
+                </p>
+                <p className="mt-0.5 text-xs text-muted-foreground">
+                  Deuda a la fecha — se mueve con el corte, no es cuota fija
+                </p>
+              </div>
+              <ul className="flex flex-col gap-2">
+                {cards.map((d) => (
+                  <DebtRow
+                    key={d.id}
+                    debt={d}
+                    isCard
+                    onMark={() => onMarkSatisfied("debt", d.id)}
+                    onClear={() => onClearSatisfied("debt", d.id)}
+                    onEdit={() =>
+                      setEditor({ kind: "debt", mode: "edit", debt: d })
+                    }
+                    onDelete={() =>
+                      setConfirmDelete({
+                        kind: "debt",
+                        id: d.id,
+                        label: d.label,
+                      })
+                    }
+                  />
+                ))}
+              </ul>
+            </div>
+          )}
+
           <div>
             <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
               <div>
                 <p className="text-sm font-medium text-foreground">Deudas</p>
                 <p className="mt-0.5 text-xs text-muted-foreground">
-                  Cuotas y tarjetas que pesan en lo libre
+                  Préstamos y créditos con cuota
                 </p>
               </div>
               <Button
@@ -177,97 +217,29 @@ export function ObligacionesView({
                 Agregar
               </Button>
             </div>
-            {debts.length === 0 ? (
+            {loans.length === 0 ? (
               <p className="text-sm text-muted-foreground">Sin deudas activas.</p>
             ) : (
               <ul className="flex flex-col gap-2">
-                {debts.map((d) => {
-                  const done = isSatisfiedThisMonth(d.satisfiedMonth);
-                  const payment =
-                    d.minPaymentMinor ??
-                    Math.max(
-                      Math.round(d.balanceMinor * 0.03),
-                      d.currency === "COP" ? 50_000 : 500,
-                    );
-                  return (
-                    <li
-                      key={d.id}
-                      className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card/40 px-3.5 py-3"
-                    >
-                      <div className="min-w-0 flex-1">
-                        <p
-                          className={`truncate text-sm font-medium ${
-                            done
-                              ? "text-muted-foreground line-through"
-                              : "text-foreground"
-                          }`}
-                        >
-                          {d.label}
-                        </p>
-                        <p className="mt-0.5 text-xs text-muted-foreground">
-                          {DEBT_KIND_LABEL[d.kind]}
-                          {d.dueDay != null ? ` · día ${d.dueDay}` : ""}
-                          {" · saldo "}
-                          <span className="tabular">
-                            {formatMoney(d.balanceMinor, d.currency)}
-                          </span>
-                          {d.originalBalanceMinor != null &&
-                            d.originalBalanceMinor !== d.balanceMinor && (
-                              <>
-                                {" · de "}
-                                <span className="tabular">
-                                  {formatMoney(
-                                    d.originalBalanceMinor,
-                                    d.currency,
-                                  )}
-                                </span>
-                              </>
-                            )}
-                          {d.paymentsCount > 0 && (
-                            <>
-                              {" · "}
-                              {d.paymentsCount}{" "}
-                              {d.paymentsCount === 1
-                                ? "cuota pagada"
-                                : "cuotas pagadas"}
-                            </>
-                          )}
-                        </p>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <p className="tabular mr-1 text-sm text-foreground">
-                          {formatMoney(payment, d.currency)}
-                        </p>
-                        <SatisfyButton
-                          done={done}
-                          onMark={() => onMarkSatisfied("debt", d.id)}
-                          onClear={() => onClearSatisfied("debt", d.id)}
-                        />
-                        <IconButton
-                          label={`Editar ${d.label}`}
-                          onClick={() =>
-                            setEditor({ kind: "debt", mode: "edit", debt: d })
-                          }
-                        >
-                          <Pencil className="size-3.5" aria-hidden />
-                        </IconButton>
-                        <IconButton
-                          label={`Eliminar ${d.label}`}
-                          destructive
-                          onClick={() =>
-                            setConfirmDelete({
-                              kind: "debt",
-                              id: d.id,
-                              label: d.label,
-                            })
-                          }
-                        >
-                          <Trash2 className="size-3.5" aria-hidden />
-                        </IconButton>
-                      </div>
-                    </li>
-                  );
-                })}
+                {loans.map((d) => (
+                  <DebtRow
+                    key={d.id}
+                    debt={d}
+                    isCard={false}
+                    onMark={() => onMarkSatisfied("debt", d.id)}
+                    onClear={() => onClearSatisfied("debt", d.id)}
+                    onEdit={() =>
+                      setEditor({ kind: "debt", mode: "edit", debt: d })
+                    }
+                    onDelete={() =>
+                      setConfirmDelete({
+                        kind: "debt",
+                        id: d.id,
+                        label: d.label,
+                      })
+                    }
+                  />
+                ))}
               </ul>
             )}
           </div>
@@ -438,6 +410,98 @@ export function ObligacionesView({
         }}
       />
     </section>
+  );
+}
+
+function DebtRow({
+  debt: d,
+  isCard,
+  onMark,
+  onClear,
+  onEdit,
+  onDelete,
+}: {
+  debt: Debt;
+  isCard: boolean;
+  onMark: () => Promise<void>;
+  onClear: () => Promise<void>;
+  onEdit: () => void;
+  onDelete: () => void;
+}) {
+  const done = isSatisfiedThisMonth(d.satisfiedMonth);
+  return (
+    <li className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card/40 px-3.5 py-3">
+      <div className="min-w-0 flex-1">
+        <p
+          className={`truncate text-sm font-medium ${
+            done ? "text-muted-foreground line-through" : "text-foreground"
+          }`}
+        >
+          {d.label}
+        </p>
+        <p className="mt-0.5 text-xs text-muted-foreground">
+          {isCard ? (
+            <>
+              Tarjeta
+              {d.dueDay != null ? ` · pago día ${d.dueDay}` : ""}
+              {d.minPaymentMinor != null && (
+                <>
+                  {" · mín "}
+                  <span className="tabular">
+                    {formatMoney(d.minPaymentMinor, d.currency)}
+                  </span>
+                </>
+              )}
+            </>
+          ) : (
+            <>
+              {DEBT_KIND_LABEL[d.kind]}
+              {d.dueDay != null ? ` · día ${d.dueDay}` : ""}
+              {" · saldo "}
+              <span className="tabular">
+                {formatMoney(d.balanceMinor, d.currency)}
+              </span>
+              {d.originalBalanceMinor != null &&
+                d.originalBalanceMinor !== d.balanceMinor && (
+                  <>
+                    {" · de "}
+                    <span className="tabular">
+                      {formatMoney(d.originalBalanceMinor, d.currency)}
+                    </span>
+                  </>
+                )}
+              {d.paymentsCount > 0 && (
+                <>
+                  {" · "}
+                  {d.paymentsCount}{" "}
+                  {d.paymentsCount === 1 ? "cuota pagada" : "cuotas pagadas"}
+                </>
+              )}
+            </>
+          )}
+        </p>
+      </div>
+      <div className="flex flex-wrap items-center gap-1.5">
+        {isCard ? (
+          <p className="tabular mr-1 text-sm text-foreground">
+            {formatMoney(d.balanceMinor, d.currency)}
+          </p>
+        ) : d.minPaymentMinor != null ? (
+          <p className="tabular mr-1 text-sm text-foreground">
+            {formatMoney(d.minPaymentMinor, d.currency)}
+          </p>
+        ) : (
+          <p className="mr-1 text-xs text-muted-foreground">sin cuota</p>
+        )}
+        <SatisfyButton done={done} onMark={onMark} onClear={onClear} />
+        <IconButton label={`Editar ${d.label}`} onClick={onEdit}>
+          <Pencil className="size-3.5" aria-hidden />
+        </IconButton>
+        <IconButton label={`Eliminar ${d.label}`} destructive onClick={onDelete}>
+          <Trash2 className="size-3.5" aria-hidden />
+        </IconButton>
+      </div>
+    </li>
   );
 }
 

@@ -310,6 +310,8 @@ export async function createDebt(input: {
   currency: Currency;
   minPaymentMinor?: number | null;
   dueDay?: number | null;
+  /** Texto libre: "2.5% mensual", "28% EA", "sin interés". */
+  interestNote?: string | null;
   /** Si no viene, se asume igual al saldo actual (deuda recién abierta). */
   originalBalanceMinor?: number | null;
 }): Promise<Debt> {
@@ -317,13 +319,14 @@ export async function createDebt(input: {
   const id = newId();
   const minPayment = input.minPaymentMinor ?? null;
   const dueDay = input.dueDay ?? null;
+  const interestNote = input.interestNote ?? null;
   const original =
     input.originalBalanceMinor != null
       ? input.originalBalanceMinor
       : input.balanceMinor;
   await db.execute(
-    `INSERT INTO debt (id, label, kind, balance_minor, original_balance_minor, currency, min_payment_minor, due_day)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+    `INSERT INTO debt (id, label, kind, balance_minor, original_balance_minor, currency, min_payment_minor, due_day, interest_note)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
     [
       id,
       input.label,
@@ -333,6 +336,7 @@ export async function createDebt(input: {
       input.currency,
       minPayment,
       dueDay,
+      interestNote,
     ],
   );
   return {
@@ -343,7 +347,7 @@ export async function createDebt(input: {
     originalBalanceMinor: original,
     currency: input.currency,
     minPaymentMinor: minPayment,
-    interestNote: null,
+    interestNote,
     dueDay,
     archivedAt: null,
     satisfiedMonth: null,
@@ -489,6 +493,7 @@ export async function updateDebt(
     minPaymentMinor?: number | null;
     currency?: Currency;
     dueDay?: number | null;
+    interestNote?: string | null;
   },
 ): Promise<void> {
   const current = await getDebt(id);
@@ -508,6 +513,10 @@ export async function updateDebt(
   const currency = patch.currency ?? current.currency;
   const dueDay =
     patch.dueDay !== undefined ? patch.dueDay : current.dueDay;
+  const interestNote =
+    patch.interestNote !== undefined
+      ? patch.interestNote
+      : current.interestNote;
 
   // Actualizar saldo/cuota = “al día” este mes (fallback de pagada).
   const moneyTouched =
@@ -521,8 +530,8 @@ export async function updateDebt(
     `UPDATE debt
      SET label = $1, kind = $2, balance_minor = $3, original_balance_minor = $4,
          min_payment_minor = $5, currency = $6, due_day = $7, satisfied_month = $8,
-         updated_at = datetime('now')
-     WHERE id = $9 AND archived_at IS NULL`,
+         interest_note = $9, updated_at = datetime('now')
+     WHERE id = $10 AND archived_at IS NULL`,
     [
       label,
       kind,
@@ -532,6 +541,7 @@ export async function updateDebt(
       currency,
       dueDay,
       satisfiedMonth,
+      interestNote,
       id,
     ],
   );

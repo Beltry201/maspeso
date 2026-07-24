@@ -6,6 +6,7 @@ import type {
   Currency,
   Instrument,
   InstrumentKind,
+  PaymentStrategy,
 } from "../types";
 
 /** Bancos frecuentes CO para el picker (el usuario puede escribir otro). */
@@ -42,6 +43,7 @@ type InstrumentRow = {
   statement_close_day: number | null;
   product_label: string | null;
   product_context: string | null;
+  payment_strategy: PaymentStrategy | null;
 };
 
 function mapAccount(row: AccountRow): BankAccount {
@@ -68,6 +70,7 @@ function mapInstrument(row: InstrumentRow): Instrument {
     statementCloseDay: row.statement_close_day ?? null,
     productLabel: row.product_label ?? null,
     productContext: row.product_context ?? null,
+    paymentStrategy: row.payment_strategy ?? null,
   };
 }
 
@@ -142,6 +145,7 @@ export async function createBankAccount(input: {
       statementCloseDay: null,
       productLabel: null,
       productContext: null,
+      paymentStrategy: null,
     });
   }
 
@@ -169,6 +173,7 @@ export type InstrumentDeclarationPatch = {
   statementCloseDay?: number | null;
   productLabel?: string | null;
   productContext?: string | null;
+  paymentStrategy?: PaymentStrategy | null;
 };
 
 /** Actualiza saldo/deuda y metadatos de crédito (fechas, ficha del producto). */
@@ -196,6 +201,10 @@ export async function updateInstrumentDeclaration(
     patch.productContext !== undefined
       ? patch.productContext
       : current.productContext;
+  const paymentStrategy =
+    patch.paymentStrategy !== undefined
+      ? patch.paymentStrategy
+      : current.paymentStrategy;
 
   await db.execute(
     `UPDATE instrument
@@ -209,8 +218,9 @@ export async function updateInstrumentDeclaration(
          statement_close_day = $4,
          product_label = $5,
          product_context = $6,
+         payment_strategy = $7,
          updated_at = datetime('now')
-     WHERE id = $7 AND archived_at IS NULL`,
+     WHERE id = $8 AND archived_at IS NULL`,
     [
       balanceMinor,
       patch.balanceMinor !== undefined ? 1 : 0,
@@ -218,6 +228,7 @@ export async function updateInstrumentDeclaration(
       statementCloseDay,
       productLabel,
       productContext,
+      paymentStrategy,
       id,
     ],
   );

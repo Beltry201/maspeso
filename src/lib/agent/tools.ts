@@ -57,6 +57,7 @@ const MUTATION_OP_ENUM = [
   "add_contribution",
   "set_goal_status",
   "set_instrument_balance",
+  "add_movement",
 ] as const;
 
 export const AGENT_TOOLS: ToolDef[] = [
@@ -147,7 +148,7 @@ export const AGENT_TOOLS: ToolDef[] = [
     function: {
       name: "listAccounts",
       description:
-        "Lista cuentas de banco con instrumentos (débito/crédito/wallet). Débito/wallet: balanceMinor = liquidez. Crédito: balanceMinor = deuda a la fecha (NO liquidez); incluye paymentDueDay (día de pago para no generar interés), statementCloseDay (día de corte del extracto — distinto del pago), productLabel y productContext (ficha de la tarjeta). Actualiza con set_instrument_balance.",
+        "Lista cuentas de banco con instrumentos (débito/crédito/wallet). Débito/wallet: balanceMinor = liquidez. Crédito: balanceMinor = deuda a la fecha (NO liquidez); incluye paymentDueDay (día de pago para no generar interés), statementCloseDay (día de corte del extracto — distinto del pago), productLabel y productContext (ficha de la tarjeta) y paymentStrategy (minimum | full | agent | null = sin preguntar). Actualiza con set_instrument_balance.",
       parameters: { type: "object", properties: {}, additionalProperties: false },
     },
   },
@@ -309,6 +310,11 @@ export const AGENT_TOOLS: ToolDef[] = [
                   "Saldo original al abrir la deuda (create_debt / update_debt).",
               },
               minPaymentMinor: { type: ["number", "null"] },
+              interestNote: {
+                type: ["string", "null"],
+                description:
+                  "Deuda: tasa de interés en texto libre — '2.5% mensual', '28% EA', 'sin interés' (create_debt / update_debt). Necesaria para la fecha libre de deudas. Tarjeta que el usuario paga completa cada mes ('la dejo en 0') → 'paga el total cada mes' (no necesita cuota ni tasa).",
+              },
               periodMonth: {
                 type: "string",
                 description: "YYYY-MM de la cuota (add_debt_payment).",
@@ -377,9 +383,30 @@ export const AGENT_TOOLS: ToolDef[] = [
                 description:
                   "Resumen de tasas, beneficios y contexto del producto (tras webSearch).",
               },
+              paymentStrategy: {
+                type: ["string", "null"],
+                enum: ["minimum", "full", "agent"],
+                description:
+                  "Crédito: cómo paga el usuario la tarjeta — minimum (cuota mínima), full (la deja en 0 cada mes), agent (el usuario quiere que TÚ sugieras cuánto pagar). set_instrument_balance.",
+              },
               cycle: {
                 type: "string",
                 enum: ["weekly", "monthly", "yearly"],
+              },
+              direction: {
+                type: "string",
+                enum: ["in", "out"],
+                description: "add_movement: in = entra plata, out = sale.",
+              },
+              instrumentId: {
+                type: ["string", "null"],
+                description:
+                  "add_movement: id de listAccounts o 'banco instrumento' (ej. 'OnTop débito'); null = efectivo. La moneda se fuerza a la de la cuenta.",
+              },
+              bookedAt: {
+                type: "string",
+                description:
+                  "add_movement: fecha YYYY-MM-DD del movimiento. Default hoy.",
               },
               currency: { type: "string", enum: ["COP", "USD", "MXN"] },
               title: {
@@ -626,7 +653,7 @@ export async function executeTool(
             month: projection.month,
             monthLabel: formatDebtFreeMonth(projection.month),
             assumption:
-              "Ritmo actual: cada deuda paga solo su cuota mínima/fija, en su propia moneda. Abonos extra adelantan la fecha.",
+              "Ritmo actual: cada deuda paga solo su cuota mínima/fija, en su propia moneda. Tarjetas con 'paga el total cada mes' se liquidan con el próximo pago. Abonos extra adelantan la fecha.",
             perDebt: projection.perDebt,
           },
         };
@@ -747,6 +774,7 @@ export async function executeTool(
             statementCloseDay: i.statementCloseDay,
             productLabel: i.productLabel,
             productContext: i.productContext,
+            paymentStrategy: i.paymentStrategy,
           })),
         })),
       };
@@ -778,7 +806,7 @@ export async function executeTool(
             mutRaw as Record<string, unknown>,
           );
           if (action) {
-            const canon = await canonicalizeMutation(action);
+            const canon = await canonicalizeMutation(action, summary);
             if (canon.ok) {
               const pending = makePendingChange({
                 summary: summary.trim(),
@@ -810,7 +838,7 @@ export async function executeTool(
             "action inválida. Revisa op y campos (amountMinor en COP enteros, ids de listDebts/listSubscriptions).",
         };
       }
-      const canon = await canonicalizeMutation(action);
+      const canon = await canonicalizeMutation(action, summary);
       if (!canon.ok) {
         return { ok: false, error: canon.error };
       }

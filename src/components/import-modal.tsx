@@ -70,6 +70,7 @@ import type {
   Currency,
   ImportBrief,
   Instrument,
+  PaymentStrategy,
   ProposedEntry,
   SubscriptionCycle,
 } from "@/lib/types";
@@ -113,6 +114,7 @@ type BalanceEditorTarget =
       paymentDueDay: number | null;
       statementCloseDay: number | null;
       productLabel: string | null;
+      paymentStrategy: PaymentStrategy | null;
     }
   | {
       kind: "cash";
@@ -581,6 +583,7 @@ export function ImportModal({
                   paymentDueDay: instrument.paymentDueDay,
                   statementCloseDay: instrument.statementCloseDay,
                   productLabel: instrument.productLabel,
+                  paymentStrategy: instrument.paymentStrategy,
                 });
               }}
               onEditCash={() => {
@@ -660,6 +663,7 @@ export function ImportModal({
                   paymentDueDay: inst.paymentDueDay,
                   statementCloseDay: inst.statementCloseDay,
                   productLabel: inst.productLabel,
+                  paymentStrategy: inst.paymentStrategy,
                 });
               }}
               onResearchCard={() => {
@@ -894,6 +898,7 @@ export function ImportModal({
                 paymentDueDay: result.paymentDueDay,
                 statementCloseDay: result.statementCloseDay,
                 productLabel: result.productLabel,
+                paymentStrategy: result.paymentStrategy,
               });
               const patchInstrument = (inst: Instrument): Instrument =>
                 inst.id === balanceEditor.instrumentId
@@ -916,6 +921,10 @@ export function ImportModal({
                         result.productLabel !== undefined
                           ? result.productLabel
                           : inst.productLabel,
+                      paymentStrategy:
+                        result.paymentStrategy !== undefined
+                          ? result.paymentStrategy
+                          : inst.paymentStrategy,
                     }
                   : inst;
               let synced: Instrument | null = null;
@@ -2697,6 +2706,7 @@ function DeclaredBalanceDialog({
     paymentDueDay?: number | null;
     statementCloseDay?: number | null;
     productLabel?: string | null;
+    paymentStrategy?: PaymentStrategy | null;
   }) => Promise<void>;
 }) {
   const isCredit =
@@ -2722,6 +2732,9 @@ function DeclaredBalanceDialog({
   );
   const [productLabel, setProductLabel] = useState(
     target.kind === "instrument" ? (target.productLabel ?? "") : "",
+  );
+  const [strategy, setStrategy] = useState<PaymentStrategy | null>(
+    target.kind === "instrument" ? target.paymentStrategy : null,
   );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -2779,6 +2792,7 @@ function DeclaredBalanceDialog({
         productLabel: isCredit
           ? productLabel.trim() || null
           : undefined,
+        paymentStrategy: isCredit ? strategy : undefined,
       });
     } finally {
       setSaving(false);
@@ -2868,6 +2882,38 @@ function DeclaredBalanceDialog({
                       Cierra el ciclo del extracto
                     </p>
                   </div>
+                </div>
+
+                <div className="flex flex-col gap-2">
+                  <Label>¿Cómo la pagas cada mes?</Label>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {(
+                      [
+                        ["minimum", "Cuota mínima"],
+                        ["full", "La dejo en 0"],
+                        ["agent", "Que el agente sugiera"],
+                      ] as const
+                    ).map(([value, label]) => (
+                      <button
+                        key={value}
+                        type="button"
+                        onClick={() =>
+                          setStrategy((prev) => (prev === value ? null : value))
+                        }
+                        className={`rounded-xl border px-2 py-2 text-xs transition-colors ${
+                          strategy === value
+                            ? "border-primary/40 bg-primary/5 font-medium text-foreground"
+                            : "border-border bg-background text-muted-foreground hover:bg-card"
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                  <p className="text-[11px] text-muted-foreground">
+                    Con esto el agente sabe si contar cuota, saldo total o
+                    proponerte un monto.
+                  </p>
                 </div>
 
                 <div className="flex flex-col gap-2">

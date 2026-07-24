@@ -1,5 +1,4 @@
 import { formatMoney, monthlyFromCycle, toBaseMinor } from "@/lib/money";
-import { cn } from "@/lib/utils";
 import type { Currency, Debt, HeroGoal, Subscription } from "@/lib/types";
 
 type Rates = { USDCOP?: number; MXNCOP?: number };
@@ -10,6 +9,7 @@ type MonthCell = {
   totalBase: number;
   /** Mes con cargo anual grande (suscripción yearly). */
   yearlyHit: boolean;
+  yearlyLabels: string[];
   goalDeadlines: string[];
 };
 
@@ -29,12 +29,8 @@ function monthLabel(period: string): string {
 }
 
 function debtMonthlyBase(d: Debt, base: Currency, rates: Rates): number {
-  const payment =
-    d.minPaymentMinor ??
-    Math.max(
-      Math.round(d.balanceMinor * 0.03),
-      d.currency === "COP" ? 50_000 : 500,
-    );
+  // Sin cuota declarada no se inventa: contribuye 0 y el agente la captura.
+  const payment = d.minPaymentMinor ?? 0;
   return toBaseMinor(payment, d.currency, base, rates);
 }
 
@@ -44,7 +40,7 @@ function buildCells(
   goals: HeroGoal[],
   base: Currency,
   rates: Rates,
-): MonthCell[] {
+): { cells: MonthCell[]; baselineBase: number } {
   const months = rollingMonths();
   const debtBase = debts.reduce(
     (s, d) => s + debtMonthlyBase(d, base, rates),
@@ -65,18 +61,20 @@ function buildCells(
       0,
     );
 
+  const baselineBase = debtBase + monthlySubsBase;
+
   const yearlySubs = subscriptions.filter(
     (s) => s.cycle === "yearly" && s.nextCharge,
   );
 
-  return months.map((periodMonth) => {
+  const cells = months.map((periodMonth) => {
     const monthOfYear = periodMonth.slice(5);
-    let total = debtBase + monthlySubsBase;
-    let yearlyHit = false;
+    let total = baselineBase;
+    const yearlyLabels: string[] = [];
     for (const s of yearlySubs) {
       if (s.nextCharge!.slice(5, 7) === monthOfYear) {
         total += toBaseMinor(s.amountMinor, s.currency, base, rates);
-        yearlyHit = true;
+        yearlyLabels.push(s.label);
       }
     }
     const goalDeadlines = goals
@@ -86,10 +84,13 @@ function buildCells(
       periodMonth,
       label: monthLabel(periodMonth),
       totalBase: total,
-      yearlyHit,
+      yearlyHit: yearlyLabels.length > 0,
+      yearlyLabels,
       goalDeadlines,
     };
   });
+
+  return { cells, baselineBase };
 }
 
 type Props = {
@@ -100,7 +101,7 @@ type Props = {
   baseCurrency: Currency;
 };
 
-/** Carga de obligaciones mes a mes (12 meses) + hitos de metas. */
+/** Carga de obligaciones a 12 meses: baseline + meses que se salen. */
 export function YearObligationsCalendar({
   debts,
   subscriptions,
@@ -110,79 +111,71 @@ export function YearObligationsCalendar({
 }: Props) {
   if (debts.length === 0 && subscriptions.length === 0) return null;
 
-  const cells = buildCells(debts, subscriptions, goals, baseCurrency, rates);
-  const max = Math.max(...cells.map((c) => c.totalBase), 1);
-  const current = cells[0]?.periodMonth;
+  const { cells, baselineBase } = buildCells(
+    debts,
+    subscriptions,
+    goals,
+    baseCurrency,
+    rates,
+  );
+
+  const notable = cells.filter(
+    (c) => c.yearlyHit || c.goalDeadlines.length > 0 || c.totalBase !== baselineBase,
+  );
 
   return (
-    <section aria-label="Calendario del año" className="flex flex-col">
-      <div className="mb-3 flex items-baseline justify-between gap-3">
+    <section aria-label="El año por delante" className="flex flex-col gap-3">
+      <div className="flex items-baseline justify-between gap-3">
         <p className="text-sm font-medium text-foreground">El año por delante</p>
         <p className="text-xs text-muted-foreground">
-          carga de obligaciones · eq. {baseCurrency}
+          deudas y fijos · eq. {baseCurrency}
         </p>
       </div>
-      <div className="grid grid-cols-6 gap-1.5 sm:grid-cols-12">
-        {cells.map((c) => {
-          const h = Math.max(Math.round((c.totalBase / max) * 48), 4);
-          const isNow = c.periodMonth === current;
-          return (
-            <div
-              key={c.periodMonth}
-              title={`${c.label} · ${formatMoney(c.totalBase, baseCurrency)}${
-                c.goalDeadlines.length > 0
-                  ? ` · meta: ${c.goalDeadlines.join(", ")}`
-                  : ""
-              }`}
-              className={cn(
-                "flex flex-col items-center gap-1 rounded-lg px-1 pb-1.5 pt-2",
-                isNow && "bg-card",
-              )}
-            >
-              <div className="flex h-12 w-full items-end justify-center">
-                <div
-                  className={cn(
-                    "w-3/5 rounded-sm",
-                    c.yearlyHit
-                      ? "bg-warning/70"
-                      : isNow
-                        ? "bg-primary"
-                        : "bg-primary/35",
-                  )}
-                  style={{ height: h }}
-                />
-              </div>
-              <span
-                className={cn(
-                  "text-[10px]",
-                  isNow
-                    ? "font-medium text-foreground"
-                    : "text-muted-foreground",
-                )}
+
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+        <p className="text-2xl font-medium tabular-nums tracking-tight text-foreground">
+          {formatMoney(baselineBase, baseCurrency)}
+          <span className="ml-1 text-sm font-normal text-muted-foreground">
+            /mes
+          </span>
+        </p>
+        <p className="text-sm text-muted-foreground">
+          {notable.length === 0
+            ? "misma carga los próximos 12 meses"
+            : "casi todos los meses; abajo los que cambian"}
+        </p>
+      </div>
+
+      {notable.length > 0 && (
+        <ul className="divide-y divide-border/60 border-t border-border/60">
+          {notable.map((c) => {
+            const reasons = [
+              ...c.yearlyLabels.map((l) => `cargo anual · ${l}`),
+              ...c.goalDeadlines.map((g) => `deadline · ${g}`),
+            ];
+            return (
+              <li
+                key={c.periodMonth}
+                className="flex items-baseline justify-between gap-4 py-2.5 text-sm"
               >
-                {c.label}
-              </span>
-              <span
-                aria-hidden
-                className={cn(
-                  "size-1 rounded-full",
-                  c.goalDeadlines.length > 0 ? "bg-warning" : "bg-transparent",
-                )}
-              />
-            </div>
-          );
-        })}
-      </div>
-      <div className="mt-2 flex gap-4 text-[11px] text-muted-foreground">
-        <span className="flex items-center gap-1.5">
-          <span className="inline-block h-2 w-2 rounded-sm bg-warning/70" />
-          mes con cargo anual
-        </span>
-        <span className="flex items-center gap-1.5">
-          <span className="inline-block size-1.5 rounded-full bg-warning" />
-          deadline de meta
-        </span>
-      </div>
+                <div className="min-w-0">
+                  <span className="font-medium capitalize text-foreground">
+                    {c.label}
+                  </span>
+                  {reasons.length > 0 && (
+                    <p className="truncate text-xs text-muted-foreground">
+                      {reasons.join(" · ")}
+                    </p>
+                  )}
+                </div>
+                <span className="shrink-0 tabular-nums text-foreground">
+                  {formatMoney(c.totalBase, baseCurrency)}
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      )}
     </section>
   );
 }
