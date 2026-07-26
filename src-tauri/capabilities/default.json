@@ -13,6 +13,8 @@
     "fs:default",
     "fs:allow-appdata-write-recursive",
     "fs:allow-remove",
+    "updater:default",
+    "process:default",
     {
       "identifier": "http:default",
       "allow": [

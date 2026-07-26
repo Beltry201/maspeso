@@ -32,13 +32,14 @@ Alternativas consideradas: **Electron** (ecosistema maduro, binario pesado) vs *
 - Sin servidor de aplicación propio para el ledger; sin Postgres en la nube.
 - Distribución: firmar/notarizar macOS; Windows beta sin code signing (SmartScreen manual) hasta certificado.
 - Secrets IMAP: Keychain (macOS) / Credential Manager (Windows) vía `keyring` por target.
+- **Auto-update:** `tauri-plugin-updater` + GitHub Releases (`latest.json`). Repo **público** en beta para descargas sin auth. Firma de updates con clave Tauri (`TAURI_SIGNING_PRIVATE_KEY` en CI); distinta del code signing Apple/Windows.
 - El equipo debe aceptar Rust en el lado Tauri commands (superficie acotada: CRUD local + FS).
 - Si Tauri bloquea un requisito crítico no previsto, reabrir ADR — no mezclar Electron "por si acaso".
 
 ## No decide (aún)
 
-- Auto-update channel.
 - Code signing Windows (OV/EV).
+- Volver el repo a privado (implicaría CDN público para assets de update).
 
 Proveedor LLM: cerrado en [ADR 002](./002-llm-openai-compatible.md).
 

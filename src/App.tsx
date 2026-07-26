@@ -18,6 +18,16 @@ import { PaymentPlanView } from "@/components/payment-plan-view";
 import { BaseCurrencySelect } from "@/components/base-currency-select";
 import { ShortcutsHint } from "@/components/shortcuts-hint";
 import { Skeleton } from "@/components/ui/skeleton";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { useAppShortcuts } from "@/hooks/use-app-shortcuts";
 import {
   flushOnAppClose,
@@ -29,6 +39,7 @@ import {
 import { checkDbHealth, NotInTauriError } from "@/lib/db";
 import {
   countPendingProposals,
+  refreshInterceptInbox,
   syncAllMailboxes,
 } from "@/lib/email";
 import {
@@ -57,6 +68,11 @@ import {
   type Alert,
 } from "@/lib/alerts";
 import { isTauri } from "@tauri-apps/api/core";
+import {
+  checkForAppUpdate,
+  downloadAndInstallUpdate,
+} from "@/lib/updater";
+import type { Update } from "@tauri-apps/plugin-updater";
 
 type LoadState =
   | { status: "loading" }
@@ -98,6 +114,11 @@ export default function App() {
   const [interceptEpoch, setInterceptEpoch] = useState(0);
   const [ledgerEpoch, setLedgerEpoch] = useState(0);
   const [alertsEpoch, setAlertsEpoch] = useState(0);
+  const [emailSyncing, setEmailSyncing] = useState(false);
+  const [pendingUpdate, setPendingUpdate] = useState<Update | null>(null);
+  const [updateVersion, setUpdateVersion] = useState<string | null>(null);
+  const [updateBusy, setUpdateBusy] = useState(false);
+  const [updateError, setUpdateError] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
     await checkDbHealth();
@@ -125,6 +146,17 @@ export default function App() {
     setPendingInterceptCount(pending);
     await refresh();
   }, [refresh]);
+
+  const handleRefreshEmails = useCallback(async () => {
+    setEmailSyncing(true);
+    try {
+      await refreshInterceptInbox();
+      await refreshIntercept();
+      setAlertsEpoch((n) => n + 1);
+    } finally {
+      setEmailSyncing(false);
+    }
+  }, [refreshIntercept]);
 
   useEffect(() => {
     if (!isTauri() || state.status !== "ready") return;
@@ -158,6 +190,20 @@ export default function App() {
       window.removeEventListener("focus", onFocus);
     };
   }, [state.status, ledgerEpoch]);
+
+  // Updater: check silencioso al estar listo (no bloquea Foto).
+  useEffect(() => {
+    if (state.status !== "ready" || !isTauri()) return;
+    let cancelled = false;
+    void checkForAppUpdate().then((result) => {
+      if (cancelled || result.status !== "available") return;
+      setPendingUpdate(result.update);
+      setUpdateVersion(result.version);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [state.status]);
 
   useEffect(() => {
     let cancelled = false;
@@ -398,10 +444,14 @@ export default function App() {
               cashflow={cashflow}
               pendingCount={pendingInterceptCount}
               interceptRefreshKey={interceptEpoch}
+              emailSyncing={emailSyncing}
               onImport={openImport}
               onOpenAccounts={openImport}
               onManualEntry={openManualEntry}
               onOpenEmailSetup={() => openSettings("integrations")}
+              onRefreshEmails={() => {
+                void handleRefreshEmails().catch(() => undefined);
+              }}
               onInterceptChanged={() => {
                 void refreshIntercept().catch(() => undefined);
               }}
@@ -514,6 +564,53 @@ export default function App() {
       />
 
       {state.status === "ready" && <ShortcutsHint />}
+
+      <AlertDialog
+        open={pendingUpdate != null}
+        onOpenChange={(open) => {
+          if (!open && !updateBusy) {
+            setPendingUpdate(null);
+            setUpdateVersion(null);
+            setUpdateError(null);
+          }
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              Hay una versión nueva
+              {updateVersion ? ` (${updateVersion})` : ""}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              Se actualiza en esta instalación. Tus datos se quedan en la
+              máquina. ¿Actualizar ahora?
+              {updateError ? (
+                <span className="mt-2 block text-destructive">{updateError}</span>
+              ) : null}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={updateBusy}>Después</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={updateBusy || !pendingUpdate}
+              onClick={(e) => {
+                e.preventDefault();
+                if (!pendingUpdate) return;
+                setUpdateBusy(true);
+                setUpdateError(null);
+                void downloadAndInstallUpdate(pendingUpdate).then((r) => {
+                  if (r.status === "error") {
+                    setUpdateBusy(false);
+                    setUpdateError(r.message);
+                  }
+                });
+              }}
+            >
+              {updateBusy ? "Actualizando…" : "Actualizar ahora"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </AppShell>
   );
 }

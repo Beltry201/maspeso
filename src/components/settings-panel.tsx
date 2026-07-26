@@ -44,6 +44,10 @@ import {
 import { EmailBankSection } from "@/components/email-bank-section";
 import { getAppVersion } from "@/lib/app-version";
 import { factoryReset } from "@/lib/factory-reset";
+import {
+  checkForAppUpdate,
+  downloadAndInstallUpdate,
+} from "@/lib/updater";
 import { loadProfile, updateProfilePersona } from "@/lib/ledger";
 import {
   loadThemePreference,
@@ -188,10 +192,39 @@ function GeneralSection() {
     loadThemePreference(),
   );
   const [version, setVersion] = useState<string>("…");
+  const [updateStatus, setUpdateStatus] = useState<string | null>(null);
+  const [updateBusy, setUpdateBusy] = useState(false);
 
   useEffect(() => {
     void getAppVersion().then(setVersion);
   }, []);
+
+  async function handleCheckUpdate() {
+    setUpdateBusy(true);
+    setUpdateStatus(null);
+    const result = await checkForAppUpdate();
+    if (result.status === "unavailable") {
+      setUpdateStatus("Solo disponible en la app de escritorio.");
+      setUpdateBusy(false);
+      return;
+    }
+    if (result.status === "up_to_date") {
+      setUpdateStatus("Ya estás al día.");
+      setUpdateBusy(false);
+      return;
+    }
+    if (result.status === "error") {
+      setUpdateStatus(result.message);
+      setUpdateBusy(false);
+      return;
+    }
+    setUpdateStatus(`Descargando ${result.version}…`);
+    const installed = await downloadAndInstallUpdate(result.update);
+    if (installed.status === "error") {
+      setUpdateStatus(installed.message);
+      setUpdateBusy(false);
+    }
+  }
 
   return (
     <div className="flex flex-col gap-6">
@@ -229,9 +262,22 @@ function GeneralSection() {
         </p>
       </div>
 
-      <div className="flex flex-col gap-1.5">
+      <div className="flex flex-col gap-2">
         <Label className="text-xs">Versión</Label>
         <p className="font-mono text-sm text-foreground">{version}</p>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          className="w-fit"
+          disabled={updateBusy}
+          onClick={() => void handleCheckUpdate()}
+        >
+          {updateBusy ? "Buscando…" : "Buscar actualización"}
+        </Button>
+        {updateStatus ? (
+          <p className="text-xs text-muted-foreground">{updateStatus}</p>
+        ) : null}
       </div>
     </div>
   );

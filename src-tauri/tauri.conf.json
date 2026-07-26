@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Maspeso",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "identifier": "app.maspeso.desktop",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -27,6 +27,7 @@
   },
   "bundle": {
     "active": true,
+    "createUpdaterArtifacts": true,
     "targets": ["dmg", "nsis"],
     "icon": [
       "icons/32x32.png",
@@ -35,5 +36,16 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ]
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEI4OUM4ODcwREE1Q0E5OUQKUldTZHFWemFjSWljdUt1U1pKZXpabTZzbE5UdUdHZE8ydi9LZ2diVE1KOXQ3NVR6Smx1RCtNNDMK",
+      "endpoints": [
+        "https://github.com/Beltry201/maspeso/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
   }
 }

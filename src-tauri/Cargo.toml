@@ -1,6 +1,6 @@
 [package]
 name = "maspeso"
-version = "0.1.0"
+version = "0.2.0"
 description = "Maspeso — presupuesto personal local-first"
 authors = ["Maspeso"]
 edition = "2021"
@@ -32,10 +32,14 @@ mailparse = "0.15"
 chrono = "0.4"
 tauri-plugin-notification = "2"
 notify-rust = "4"
+tauri-plugin-process = "2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 keyring = { version = "3", features = ["apple-native"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 keyring = { version = "3", features = ["windows-native"] }
+
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+tauri-plugin-updater = "2"
 

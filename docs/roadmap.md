@@ -117,6 +117,7 @@ Uso real y pulido: agente con cashflow + metas + multi-divisa. Sin fase numerada
 - **En spec:** alertas y notificaciones locales (correo→transacción, próximo pago vía agenda OS, saldo, obligaciones). Sin push cloud. Ver [ADR 006](decisions/006-local-notifications.md) · [`docs/domains/notifications.md`](domains/notifications.md).
 - **En spec:** onboarding full-setup por chat (6 actos: persona → LLM → foto base → meta → movimiento → graduación + capa UX world-class). Ver [`docs/ux/onboarding.md`](ux/onboarding.md).
 - **Hecho (código):** Windows x64 — keyring Credential Manager, notifs sin sonido macOS, copy multiplataforma, bundle NSIS, CI en tag `v*` (`.github/workflows/release.yml`). Beta sin code signing (SmartScreen manual). Smoke en PC Windows del equipo. Ver [ADR 001](decisions/001-local-first-desktop.md).
+- **Hecho (código):** auto-update in-app (`tauri-plugin-updater` + `latest.json` en GitHub Releases). Repo público en beta. Desde **0.2.0**: aviso al abrir + Ajustes → Buscar actualización. Quien viene de 0.1.x reinstala una vez.
 
 ## Diferido indefinidamente
 

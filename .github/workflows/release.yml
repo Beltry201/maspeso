@@ -1,5 +1,5 @@
-# Build + publish Windows NSIS on version tags (v*).
-# Beta: unsigned — SmartScreen may warn; friends use "Más información → Ejecutar".
+# Build + publish Windows NSIS and macOS DMG on version tags (v*).
+# Signed updater artifacts → latest.json on the GitHub Release.
 name: Release
 
 on:
@@ -32,17 +32,72 @@ jobs:
         uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           tagName: ${{ github.ref_name }}
           releaseName: Maspeso ${{ github.ref_name }}
           releaseBody: |
             Beta cerrada (amigos).
 
-            **Windows x64** — instalador NSIS (sin firma de código).
-            Si aparece «Windows protegió tu PC»: Más información → Ejecutar de todas formas.
-            Requiere WebView2 (viene con Windows 10/11 recientes).
+            **Windows x64** — `Maspeso_*_x64-setup.exe`
+            Si SmartScreen: Más información → Ejecutar de todas formas.
 
-            macOS: build local o release aparte hasta notarización.
+            **macOS Apple Silicon** — `Maspeso_*_aarch64.dmg`
+            Si Gatekeeper: clic derecho → Abrir.
+
+            A partir de **0.2.0** la app se actualiza sola (Ajustes → Buscar actualización, o aviso al abrir).
+            Si vienes de 0.1.x: reinstala **esta** vez; después ya no hace falta bajar el instalador a mano.
+
+            No descargues Source code (zip/tar.gz).
           releaseDraft: false
           prerelease: true
+          uploadUpdaterJson: true
+          updaterJsonPreferNsis: true
           args: --bundles nsis
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Build and upload macOS DMG
+        uses: tauri-apps/tauri-action@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          tagName: ${{ github.ref_name }}
+          releaseName: Maspeso ${{ github.ref_name }}
+          releaseBody: |
+            Beta cerrada (amigos).
+
+            **Windows x64** — `Maspeso_*_x64-setup.exe`
+            Si SmartScreen: Más información → Ejecutar de todas formas.
+
+            **macOS Apple Silicon** — `Maspeso_*_aarch64.dmg`
+            Si Gatekeeper: clic derecho → Abrir.
+
+            A partir de **0.2.0** la app se actualiza sola (Ajustes → Buscar actualización, o aviso al abrir).
+            Si vienes de 0.1.x: reinstala **esta** vez; después ya no hace falta bajar el instalador a mano.
+
+            No descargues Source code (zip/tar.gz).
+          releaseDraft: false
+          prerelease: true
+          uploadUpdaterJson: true
+          args: --bundles dmg --target aarch64-apple-darwin
