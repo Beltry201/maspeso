@@ -84,7 +84,7 @@ export function attachmentsAsText(
     } else if (a.kind === "image") {
       out += opts?.forHistory
         ? `\n\n[El usuario adjuntó una imagen: ${a.fileName} — ya no está disponible en este turno]`
-        : `\n\n[Adjunto imagen: ${a.fileName}]`;
+        : `\n\n[Adjunto imagen: ${a.fileName}]\nCuadro o pantallazo — confirma filas leídas con el usuario ANTES de proposeChange. Si parece Excel de presupuesto: BASE/Disponible negativos suelen ser ingreso/holgura (lógica Excel), no déficit.`;
     }
   }
   return out;

@@ -1,31 +1,7 @@
 import { matchMerchant } from "../../import/merchants";
-import { parseAmountToMinor } from "../../parse-amount";
+import { extractEmailAmount } from "./extract-amount";
+import { extractMovementWhen } from "./movement-when";
 import type { EmailParser, EmailParserContext, ParsedMovement } from "./types";
-
-const AMOUNT_RE =
-  /\$\s*([\d]{1,3}(?:[.\s]\d{3})*(?:,\d{2})?|\d+(?:,\d{2})?)/i;
-
-function extractAmount(text: string): number | null {
-  const m = text.match(AMOUNT_RE);
-  if (!m?.[1]) return null;
-  return parseAmountToMinor(m[1].replace(/\s/g, ""), "COP");
-}
-
-function extractBookedAt(ctx: EmailParserContext): string {
-  const dateInBody = ctx.bodyText.match(
-    /(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})/,
-  );
-  if (dateInBody) {
-    const day = Number(dateInBody[1]);
-    const month = Number(dateInBody[2]);
-    let year = Number(dateInBody[3]);
-    if (year < 100) year += 2000;
-    if (day >= 1 && day <= 31 && month >= 1 && month <= 12) {
-      return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
-    }
-  }
-  return ctx.receivedAt.slice(0, 10);
-}
 
 function enrichMovement(
   base: Omit<ParsedMovement, "merchantKey" | "isSubscription" | "category"> & {
@@ -57,10 +33,13 @@ function isBancolombia(ctx: EmailParserContext): boolean {
 function parseBancolombia(ctx: EmailParserContext): ParsedMovement | null {
   const text = `${ctx.subject}\n${ctx.bodyText}`;
   const upper = text.toUpperCase();
-  const amountMinor = extractAmount(text);
+  const amountMinor = extractEmailAmount(text);
   if (amountMinor == null || amountMinor <= 0) return null;
 
-  const bookedAt = extractBookedAt(ctx);
+  const bookedAt = extractMovementWhen(
+    `${ctx.subject}\n${ctx.bodyText}`,
+    ctx.receivedAt,
+  );
 
   if (
     upper.includes("RECIBISTE") ||
@@ -69,7 +48,7 @@ function parseBancolombia(ctx: EmailParserContext): ParsedMovement | null {
     upper.includes("TE ENVIARON")
   ) {
     const labelMatch = text.match(
-      /(?:de|desde)\s+([A-Za-z0-9\s*.-]{3,40})/i,
+      /(?:de|desde)\s+([A-Za-z0-9\s*.-]{3,40}?)(?=\s+por\b|\s+\$|$)/i,
     );
     return enrichMovement({
       parserKey: "bancolombia_in_v1",
@@ -86,7 +65,9 @@ function parseBancolombia(ctx: EmailParserContext): ParsedMovement | null {
 
   if (upper.includes("COMPRA") || upper.includes("REALIZASTE UNA COMPRA")) {
     const merchantMatch =
-      text.match(/(?:en|comercio)\s+([A-Za-z0-9\s*.-]{3,50})/i) ??
+      text.match(
+        /\ben\s+([A-Za-z0-9][A-Za-z0-9\s*.-]{2,50}?)(?=\s+con\s+tu|\s*,?\s*el\s+\d|$)/i,
+      ) ??
       text.match(/COMPRA\s+(?:EN\s+)?([A-Za-z0-9\s*.-]{3,50})/i);
     return enrichMovement({
       parserKey: "bancolombia_purchase_v1",
@@ -97,6 +78,29 @@ function parseBancolombia(ctx: EmailParserContext): ParsedMovement | null {
       label: merchantMatch?.[1]?.trim().replace(/\s+/g, " ") ?? "Compra",
       rawDescription: text.slice(0, 500),
       confidence: 0.9,
+    });
+  }
+
+  // Pago QR / "pagaste" (Bancolombia a veces escribe COP como $17,000.00)
+  if (
+    upper.includes("PAGASTE") ||
+    upper.includes("CODIGO QR") ||
+    upper.includes("CÓDIGO QR")
+  ) {
+    const toMatch = text.match(
+      /(?:a la llave|a|para)\s+([A-Za-z0-9*]{3,40})/i,
+    );
+    const isQr = upper.includes("QR");
+    return enrichMovement({
+      parserKey: isQr ? "bancolombia_qr_v1" : "bancolombia_transfer_out_v1",
+      direction: "out",
+      amountMinor,
+      currency: "COP",
+      bookedAt,
+      label: toMatch?.[1]?.trim() ?? (isQr ? "Pago QR" : "Pago"),
+      rawDescription: text.slice(0, 500),
+      confidence: 0.9,
+      category: "transfer_out",
     });
   }
 

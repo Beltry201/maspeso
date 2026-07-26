@@ -53,7 +53,14 @@ export type PlanCurvePoint = {
   /** YYYY-MM */
   month: string;
   balanceCop: number;
+  /** Saldo restante por deuda (COP). */
+  byDebt: Record<string, number>;
 };
+
+/** Colores de serie por orden de ataque (CSS vars en index.css). */
+export function planDebtColor(index: number): string {
+  return `var(--plan-debt-${(index % 6) + 1})`;
+}
 
 export type PaymentPlanComputeInput = {
   debts: Debt[];
@@ -257,20 +264,34 @@ function projectWithPayments(
     });
   }
 
-  const totalCop = () =>
+  const byDebtCop = (): Record<string, number> => {
+    const out: Record<string, number> = {};
+    for (const st of states) {
+      out[st.id] = Math.max(
+        0,
+        Math.round(toBaseMinor(st.balance, st.currency, base, rates)),
+      );
+    }
+    return out;
+  };
+
+  const totalCop = (byDebt: Record<string, number>) =>
     Math.max(
       0,
-      Math.round(
-        states.reduce(
-          (s, st) => s + toBaseMinor(st.balance, st.currency, base, rates),
-          0,
-        ),
-      ),
+      Object.values(byDebt).reduce((s, v) => s + v, 0),
     );
 
-  const curve: PlanCurvePoint[] = [
-    { monthIndex: 0, month: monthKey(now, 0), balanceCop: totalCop() },
-  ];
+  const snapshotPoint = (monthIndex: number): PlanCurvePoint => {
+    const byDebt = byDebtCop();
+    return {
+      monthIndex,
+      month: monthKey(now, monthIndex),
+      balanceCop: totalCop(byDebt),
+      byDebt,
+    };
+  };
+
+  const curve: PlanCurvePoint[] = [snapshotPoint(0)];
   const perDebtMonths = new Map<string, number>();
   const stalledLabels: string[] = [];
 
@@ -299,11 +320,7 @@ function projectWithPayments(
         if (!perDebtMonths.has(st.id)) perDebtMonths.set(st.id, month);
       }
     }
-    curve.push({
-      monthIndex: month,
-      month: monthKey(now, month),
-      balanceCop: totalCop(),
-    });
+    curve.push(snapshotPoint(month));
     if (!anyWasOpen || states.every((st) => st.balance <= 0)) {
       maxMonths = month;
       break;

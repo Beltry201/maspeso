@@ -5,6 +5,7 @@ import { PaymentPlanTrend } from "@/components/payment-plan-trend";
 import type { CashflowSnapshot } from "@/lib/cashflow";
 import { formatMoney } from "@/lib/money";
 import {
+  planDebtColor,
   snapshotAllocationsForLock,
   type PaymentPlanSnapshot,
 } from "@/lib/payment-plan";
@@ -312,21 +313,28 @@ export function PaymentPlanView({
             Pagas
           </p>
           <ul className="divide-y divide-border/50">
-            {plan.allocations.map((a) => (
+            {plan.allocations.map((a, i) => (
               <li
                 key={a.debtId}
                 className="flex items-baseline justify-between gap-3 py-2.5"
               >
-                <div className="min-w-0">
-                  <p className="truncate text-sm font-medium text-foreground">
-                    {a.label}
-                  </p>
-                  <p className="text-xs text-muted-foreground">
-                    {a.reasonLabel}
-                    {a.months != null
-                      ? ` · ~${a.months} ${a.months === 1 ? "mes" : "meses"}`
-                      : null}
-                  </p>
+                <div className="flex min-w-0 items-start gap-2.5">
+                  <span
+                    className="mt-1.5 size-2 shrink-0 rounded-[2px]"
+                    style={{ background: planDebtColor(i) }}
+                    aria-hidden
+                  />
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-medium text-foreground">
+                      {a.label}
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                      {a.reasonLabel}
+                      {a.months != null
+                        ? ` · ~${a.months} ${a.months === 1 ? "mes" : "meses"}`
+                        : null}
+                    </p>
+                  </div>
                 </div>
                 <p className="shrink-0 text-sm font-medium tabular-nums text-foreground">
                   {formatMoney(a.amountMinor, a.currency)}
@@ -368,6 +376,7 @@ export function PaymentPlanView({
       <PaymentPlanTrend
         curve={plan.curve}
         baselineCurve={plan.baselineCurve}
+        allocations={plan.allocations}
         baseCurrency="COP"
       />
 

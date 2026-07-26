@@ -123,6 +123,19 @@ export function FotoView({
                     Registrar ingreso
                   </button>
                 </>
+              ) : picture.freeIncomplete ? (
+                <>
+                  Foto incompleta: falta la cuota de{" "}
+                  {picture.debtsMissingMinPayment.slice(0, 2).join(" y ")}
+                  {picture.debtsMissingMinPayment.length > 2 ? "…" : ""}.{" "}
+                  <button
+                    type="button"
+                    onClick={onGoToObligaciones}
+                    className="underline underline-offset-2 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    Completar en Obligaciones
+                  </button>
+                </>
               ) : free < 0 ? (
                 "Este mes vas apretado: las obligaciones superan lo que entra."
               ) : (

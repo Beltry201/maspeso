@@ -144,7 +144,9 @@ export async function runAgentTurn(input: {
         text =
           pendingChanges.length === 1
             ? `Propongo este cambio. Si te parece bien, toca Aplicar.`
-            : `Propongo ${pendingChanges.length} cambios. Revisa y toca Aplicar en los que quieras.`;
+            : `Propongo ${pendingChanges.length} cambios. Revisa y toca Aplicar en los que quieras:\n${pendingChanges
+                .map((c, i) => `${i + 1}. ${c.summary}`)
+                .join("\n")}`;
       }
       const body =
         text ||
@@ -205,16 +207,25 @@ export async function runAgentTurn(input: {
     }
   }
 
-  const failBody = `Me enredé con demasiados pasos internos (${active?.label ?? "el modelo"}). Pregúntame de nuevo, más concreto.`;
+  const failBody =
+    pendingChanges.length > 0 || createdRecIds.length > 0
+      ? `Llegué al límite de pasos internos (${active?.label ?? "el modelo"}). Revisa lo pendiente abajo (Aplicar) o reformula en una sola petición.`
+      : `Me enredé con demasiados pasos internos (${active?.label ?? "el modelo"}). Pregúntame de nuevo, más concreto.`;
   input.handlers?.onAssistantDelta?.(failBody);
+
+  const open = await listOpenRecommendations();
+  const fresh = open.filter((r) => createdRecIds.includes(r.id));
   const fail = assistantMsg(
     failBody,
-    pendingChanges.length > 0 ? { pendingChanges } : undefined,
+    {
+      recommendationIds: fresh.length > 0 ? fresh.map((r) => r.id) : undefined,
+      pendingChanges: pendingChanges.length > 0 ? pendingChanges : undefined,
+    },
     assistantId,
   );
   return {
     replies: [userReply, fail],
-    recommendations: [],
+    recommendations: fresh,
     pendingChanges,
   };
 }

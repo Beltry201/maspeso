@@ -216,6 +216,11 @@ export function computeMoneyPicture(input: {
     ? incomeMonthCop - obligationsMonthCop
     : null;
 
+  const debtsMissingMinPayment = debts
+    .filter((d) => d.minPaymentMinor == null)
+    .map((d) => d.label);
+  const freeIncomplete = hasIncome && debtsMissingMinPayment.length > 0;
+
   // Liquidez: saldos por cuenta (+ efectivo) → runway derivado.
   const liquidity = computeLiquidity(profile, accounts, rates);
 
@@ -247,6 +252,8 @@ export function computeMoneyPicture(input: {
 
   return {
     freeThisMonthCop,
+    freeIncomplete,
+    debtsMissingMinPayment,
     incomeMonthCop,
     obligationsMonthCop,
     runwayMonths,

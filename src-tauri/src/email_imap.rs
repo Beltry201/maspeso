@@ -98,7 +98,11 @@ pub fn email_sync_imap(
         });
     }
 
-    let uid_set: String = uids.iter().map(|u| u.to_string()).collect::<Vec<_>>().join(",");
+    let uid_set: String = uids
+        .iter()
+        .map(|u| u.to_string())
+        .collect::<Vec<_>>()
+        .join(",");
     let fetches = session
         .uid_fetch(&uid_set, "RFC822")
         .map_err(|e| e.to_string())?;
@@ -119,25 +123,13 @@ pub fn email_sync_imap(
 
     session.logout().ok();
 
-    Ok(ImapSyncResult {
-        messages,
-        max_uid,
-    })
+    Ok(ImapSyncResult { messages, max_uid })
 }
 
-fn imap_session(
-    host: &str,
-    port: u16,
-    user: &str,
-    password: &str,
-) -> Result<ImapSession, String> {
-    let tls = TlsConnector::builder()
-        .build()
-        .map_err(|e| e.to_string())?;
+fn imap_session(host: &str, port: u16, user: &str, password: &str) -> Result<ImapSession, String> {
+    let tls = TlsConnector::builder().build().map_err(|e| e.to_string())?;
     let client = imap::connect((host, port), host, &tls).map_err(|e| e.to_string())?;
-    client
-        .login(user, password)
-        .map_err(|(e, _)| e.to_string())
+    client.login(user, password).map_err(|(e, _)| e.to_string())
 }
 
 fn parse_fetch(fetch: &Fetch) -> Option<FetchedEmail> {
@@ -153,10 +145,7 @@ fn parse_fetch(fetch: &Fetch) -> Option<FetchedEmail> {
         .trim()
         .to_string();
 
-    let from = parsed
-        .headers
-        .get_first_value("From")
-        .unwrap_or_default();
+    let from = parsed.headers.get_first_value("From").unwrap_or_default();
     let subject = parsed
         .headers
         .get_first_value("Subject")
@@ -167,10 +156,12 @@ fn parse_fetch(fetch: &Fetch) -> Option<FetchedEmail> {
         .and_then(|d| mailparse::dateparse(&d).ok())
         .map(|ts| {
             chrono::DateTime::<chrono::Utc>::from_timestamp(ts, 0)
-                .map(|dt| dt.format("%Y-%m-%d").to_string())
-                .unwrap_or_else(|| chrono::Utc::now().format("%Y-%m-%d").to_string())
+                .map(|dt| dt.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
+                .unwrap_or_else(|| {
+                    chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+                })
         })
-        .unwrap_or_else(|| chrono::Utc::now().format("%Y-%m-%d").to_string());
+        .unwrap_or_else(|| chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
 
     let body_text = extract_text_body(&parsed);
 

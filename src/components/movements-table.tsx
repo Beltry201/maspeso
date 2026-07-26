@@ -2,13 +2,19 @@ import { useEffect, useState } from "react";
 import { listRecentEntries, type LedgerMovement } from "@/lib/cashflow";
 import { formatMoney } from "@/lib/money";
 
-function formatDate(iso: string): string {
+function formatWhen(iso: string): string {
   const [y, m, d] = iso.slice(0, 10).split("-").map(Number);
-  return new Intl.DateTimeFormat("es-CO", {
+  if (!y || !m || !d) return iso;
+  const dateLabel = new Intl.DateTimeFormat("es-CO", {
     day: "numeric",
     month: "short",
     year: "numeric",
   }).format(new Date(y, m - 1, d));
+  const timeMatch = iso.match(/[T ](\d{2}):(\d{2})/);
+  if (timeMatch) {
+    return `${dateLabel} · ${timeMatch[1]}:${timeMatch[2]}`;
+  }
+  return dateLabel;
 }
 
 /** Job: tabla tradicional de movimientos — cada transacción, moneda original. */
@@ -58,7 +64,7 @@ export function MovementsTable({ refreshKey }: { refreshKey: number }) {
               className="border-b border-border/60 last:border-0 hover:bg-card/40"
             >
               <td className="whitespace-nowrap px-3.5 py-2.5 text-muted-foreground">
-                {formatDate(e.bookedAt)}
+                {formatWhen(e.bookedAt)}
               </td>
               <td className="px-3.5 py-2.5 text-foreground">{e.label}</td>
               <td className="whitespace-nowrap px-3.5 py-2.5 text-muted-foreground">

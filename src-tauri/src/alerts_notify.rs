@@ -32,9 +32,8 @@ pub fn alerts_send_os_notification(title: String, body: String) -> Result<(), St
 fn send_via_osascript(title: &str, body: &str) -> Result<(), String> {
     let title = escape_applescript(title);
     let body = escape_applescript(body);
-    let script = format!(
-        r#"display notification "{body}" with title "{title}" sound name "Glass""#
-    );
+    let script =
+        format!(r#"display notification "{body}" with title "{title}" sound name "Glass""#);
     let output = std::process::Command::new("osascript")
         .arg("-e")
         .arg(&script)

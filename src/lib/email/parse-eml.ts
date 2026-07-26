@@ -69,10 +69,10 @@ function extractTextFromMultipart(body: string, boundary: string): string {
 }
 
 function parseDateHeader(raw: string | undefined): string {
-  if (!raw) return new Date().toISOString().slice(0, 10);
+  if (!raw) return new Date().toISOString();
   const d = new Date(raw);
-  if (Number.isNaN(d.getTime())) return new Date().toISOString().slice(0, 10);
-  return d.toISOString().slice(0, 10);
+  if (Number.isNaN(d.getTime())) return new Date().toISOString();
+  return d.toISOString();
 }
 
 /** Parser mínimo de .eml — suficiente para alertas bancarias en texto plano. */

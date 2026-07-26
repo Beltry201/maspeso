@@ -57,6 +57,8 @@ export type OnboardingStep =
   | "debt_label"
   | "debt_balance"
   | "debt_min"
+  | "debt_due"
+  | "debt_another_ask"
   | "rent_ask"
   | "rent_amount"
   | "sub_ask"
@@ -97,6 +99,10 @@ export type OnboardingState = {
     debtLabel?: string;
     debtBalanceMinor?: number;
     debtKind?: DebtKind;
+    /** Deudas ya creadas en este onboarding (máx. 3). */
+    debtCount?: number;
+    /** Id de la deuda recién creada (para dueDay). */
+    lastDebtId?: string;
     subLabel?: string;
     /** Acto 1 — persona (se guarda al cerrar el acto). */
     personaName?: string;
@@ -137,6 +143,8 @@ const ACT_BY_STEP: Partial<Record<OnboardingStep, number>> = {
   debt_label: 2,
   debt_balance: 2,
   debt_min: 2,
+  debt_due: 2,
+  debt_another_ask: 2,
   rent_ask: 2,
   rent_amount: 2,
   sub_ask: 2,
@@ -567,7 +575,7 @@ export async function advanceOnboarding(
         replies: [
           ...replies,
           assistant(
-            `Saldo ${formatMoney(balance)}. ¿Cuánto pagas al mes (cuota o mínimo)? Si no sabes, dime y estimamos.`,
+            `Saldo ${formatMoney(balance)}. ¿Cuánto pagas al mes (cuota, mínimo o lo que piensas pagar este mes)? Si no sabes, dime y estimamos.`,
           ),
         ],
         refreshed: false,
@@ -585,7 +593,7 @@ export async function advanceOnboarding(
           return { state, replies, refreshed: false };
         }
       }
-      await createDebt({
+      const debt = await createDebt({
         label: state.draft.debtLabel!,
         kind: state.draft.debtKind ?? "other",
         balanceMinor: state.draft.debtBalanceMinor!,
@@ -595,9 +603,40 @@ export async function advanceOnboarding(
       const note = minPayment
         ? "Deuda registrada."
         : "Deuda registrada; estimaré un pago mínimo para la foto.";
-      // Solo el onboarding inicial sigue a arriendo; cualquier otro caso vuelve al menú.
+      const nextDraft = {
+        ...state.draft,
+        debtCount: (state.draft.debtCount ?? 0) + 1,
+        lastDebtId: debt.id,
+        debtLabel: undefined,
+        debtBalanceMinor: undefined,
+        debtKind: undefined,
+        parseAttempts: undefined,
+      };
+      // Solo el onboarding inicial sigue el loop; menú vuelve al menú.
       if (state.draft.source === "onboarding") {
-        return goRent(state, [...replies, assistant(note)], true);
+        if (debt.kind === "credit_card") {
+          return {
+            state: {
+              step: "debt_due",
+              draft: nextDraft,
+              inputMode: "text",
+              chips: [{ id: "skip", label: "No lo sé", value: "skip" }],
+              placeholder: "Día del mes, ej. 10",
+            },
+            replies: [
+              ...replies,
+              assistant(note),
+              assistant(
+                "¿Qué día del mes vence el pago de esa tarjeta? (1–31)",
+              ),
+            ],
+            refreshed: true,
+          };
+        }
+        return afterDebtSaved(
+          { ...state, draft: nextDraft },
+          [...replies, assistant(note)],
+        );
       }
       const menu = menuState(note);
       return {
@@ -605,6 +644,56 @@ export async function advanceOnboarding(
         replies: [...replies, ...menu.messages],
         refreshed: true,
       };
+    }
+
+    case "debt_due": {
+      let dueDay: number | null = null;
+      if (text !== "skip") {
+        dueDay = parseDueDay(text);
+        if (dueDay == null) {
+          replies.push(
+            assistant(
+              'Día entre 1 y 31, o toca "No lo sé".',
+            ),
+          );
+          return { state, replies, refreshed: false };
+        }
+      }
+      if (state.draft.lastDebtId && dueDay != null) {
+        await updateDebt(state.draft.lastDebtId, { dueDay });
+      }
+      const eco =
+        dueDay != null
+          ? `Anoté vencimiento el día ${dueDay}.`
+          : "Sin día de pago por ahora.";
+      return afterDebtSaved(
+        state,
+        [...replies, assistant(eco)],
+      );
+    }
+
+    case "debt_another_ask": {
+      if (text === "no") {
+        return goRent(state, replies, true);
+      }
+      if (text !== "yes") {
+        replies.push(assistant("¿Sí o no? Usa los botones."));
+        return { state, replies, refreshed: false };
+      }
+      const count = state.draft.debtCount ?? 0;
+      if (count >= MAX_ONBOARDING_DEBTS) {
+        return goRent(
+          state,
+          [
+            ...replies,
+            assistant(
+              "Con esas deudas basta por ahora — el resto lo sumamos después desde el menú.",
+            ),
+          ],
+          true,
+        );
+      }
+      return startDebtCapture(state, replies, false);
     }
 
     case "rent_ask": {
@@ -1656,9 +1745,56 @@ async function pickSub(
 
 function inferDebtKind(text: string): DebtKind {
   const lower = text.toLowerCase();
-  if (lower.includes("icetex")) return "student";
-  if (lower.includes("tarjeta")) return "credit_card";
+  if (lower.includes("icetex") || lower.includes("estudiante")) {
+    return "student";
+  }
+  if (
+    /tarjeta|rappicard|rappi\s*card|visa|mastercard|amex|cr[eé]dito/.test(
+      lower,
+    )
+  ) {
+    return "credit_card";
+  }
   return "consumer";
+}
+
+const MAX_ONBOARDING_DEBTS = 3;
+
+function parseDueDay(text: string): number | null {
+  const m = text.trim().match(/\d{1,2}/);
+  if (!m) return null;
+  const n = Number(m[0]);
+  if (!Number.isFinite(n) || n < 1 || n > 31) return null;
+  return n;
+}
+
+/** Tras guardar una deuda en onboarding: ¿otra? o arriendo. */
+function afterDebtSaved(
+  state: OnboardingState,
+  replies: ChatMessage[],
+): StepResult {
+  const count = state.draft.debtCount ?? 0;
+  if (count >= MAX_ONBOARDING_DEBTS) {
+    return goRent(state, replies, true);
+  }
+  return {
+    state: {
+      step: "debt_another_ask",
+      draft: {
+        ...state.draft,
+        source: "onboarding",
+        lastDebtId: undefined,
+      },
+      inputMode: "chips",
+      chips: yesNo("Sí, otra", "No, seguimos"),
+      placeholder: "",
+    },
+    replies: [
+      ...replies,
+      assistant("¿Tienes otra deuda o tarjeta?"),
+    ],
+    refreshed: true,
+  };
 }
 
 function startDebtCapture(

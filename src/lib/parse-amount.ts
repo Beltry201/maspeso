@@ -1,7 +1,10 @@
 import type { Currency } from "./types";
 
 /**
- * Parsea montos en español CO: "2.500.000", "2500000", "2,5M", "$1.200.000".
+ * Parsea montos en pesos (y USD/MXN) con separadores mixtos.
+ * Bancolombia escribe COP de dos formas en el mismo buzón:
+ * - estilo CO: "6.400,00", "2.500.000"
+ * - estilo anglosajón (sigue siendo COP): "307,433.91", "17,000.00"
  * COP → enteros (pesos). USD/MXN → enteros en centavos.
  */
 export function parseAmountToMinor(
@@ -20,20 +23,33 @@ export function parseAmountToMinor(
     s = s.slice(0, -1);
   }
 
-  // 2.500.000 or 2,5
   const hasDot = s.includes(".");
   const hasComma = s.includes(",");
 
   if (hasDot && hasComma) {
-    // 1.234,56 → EU
-    s = s.replace(/\./g, "").replace(",", ".");
+    // El último separador es el decimal.
+    if (s.lastIndexOf(",") > s.lastIndexOf(".")) {
+      // CO: 1.234,56
+      s = s.replace(/\./g, "").replace(",", ".");
+    } else {
+      // Anglosajón (COP en alertas Bancolombia): 1,234.56
+      s = s.replace(/,/g, "");
+    }
   } else if (hasComma && !hasDot) {
-    s = s.replace(",", ".");
+    const parts = s.split(",");
+    const last = parts[parts.length - 1] ?? "";
+    if (parts.length > 2 || (parts.length === 2 && last.length === 3)) {
+      // miles anglosajones: 17,000 o 1,000,000
+      s = parts.join("");
+    } else {
+      // decimal CO: 2,5 o 2,50
+      s = s.replace(",", ".");
+    }
   } else if (hasDot) {
     const parts = s.split(".");
     const last = parts[parts.length - 1] ?? "";
     if (parts.length > 2 || (parts.length === 2 && last.length === 3)) {
-      // thousands separators: 2.500.000
+      // miles CO: 2.500.000 o 6.400
       s = parts.join("");
     }
     // else decimal: 2.5

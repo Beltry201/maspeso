@@ -570,6 +570,11 @@ export async function executeTool(
               ? null
               : formatMoney(picture.freeThisMonthCop, base),
           freeThisMonthCop: picture.freeThisMonthCop,
+          freeIncomplete: picture.freeIncomplete,
+          debtsMissingMinPayment: picture.debtsMissingMinPayment,
+          note: picture.freeIncomplete
+            ? "CRITICO: freeIncomplete=true — hay deudas sin cuota. NO cites freeThisMonth como holgura para vivir; di foto incompleta y pide la cuota de una deuda a la vez."
+            : undefined,
           incomeMonth: formatMoney(picture.incomeMonthCop, base),
           incomeMonthCop: picture.incomeMonthCop,
           obligationsMonth: formatMoney(picture.obligationsMonthCop, base),
@@ -881,11 +886,23 @@ export async function executeTool(
           error: "type, summary y rationale son obligatorios",
         };
       }
+      const summaryNorm = summary.trim();
+      const rationaleNorm = rationale.trim();
+      if (
+        rationaleNorm.toLowerCase() === summaryNorm.toLowerCase() ||
+        rationaleNorm.length < 12
+      ) {
+        return {
+          ok: false,
+          error:
+            "rationale debe ser distinto del summary y explicar el porqué en al menos una frase útil (aparece en ¿Por qué?).",
+        };
+      }
       const rec = await createRecommendation({
         conversationId: ctx.conversationId,
         type,
-        summary: summary.trim(),
-        rationale: rationale.trim(),
+        summary: summaryNorm,
+        rationale: rationaleNorm,
         payload: args.payload,
       });
 
@@ -898,10 +915,10 @@ export async function executeTool(
             mutRaw as Record<string, unknown>,
           );
           if (action) {
-            const canon = await canonicalizeMutation(action, summary);
+            const canon = await canonicalizeMutation(action, summaryNorm);
             if (canon.ok) {
               const pending = makePendingChange({
-                summary: summary.trim(),
+                summary: summaryNorm,
                 action: canon.action,
                 recommendationId: rec.id,
               });

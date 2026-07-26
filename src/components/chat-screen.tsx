@@ -115,6 +115,24 @@ function withoutMenuFillers(messages: ChatMessage[]): ChatMessage[] {
   );
 }
 
+/** Confirmación por prosa — no aplica mutaciones; hay que tocar Aplicar. */
+function isAffirmativeConfirm(text: string): boolean {
+  return /^(sí|si|ok|okay|dale|confirmo|listo|yes|de acuerdo)$/i.test(
+    text.trim(),
+  );
+}
+
+function countOpenPendings(messages: ChatMessage[]): number {
+  let n = 0;
+  for (const m of messages) {
+    if (m.role !== "assistant") continue;
+    for (const c of m.meta?.pendingChanges ?? []) {
+      if (c.status === "pending") n += 1;
+    }
+  }
+  return n;
+}
+
 /** Espera antes del stream: el logo respirando, luego el texto. */
 function ThinkingMark() {
   return (
@@ -154,6 +172,7 @@ function PendingChangeCard({
   change,
   disabled,
   enterHint,
+  order,
   onApply,
   onDismiss,
 }: {
@@ -161,6 +180,8 @@ function PendingChangeCard({
   disabled: boolean;
   /** Enter aplica este cambio → mostrar ⏎ en el botón. */
   enterHint: boolean;
+  /** 1-based when several pendings are shown together. */
+  order?: number;
   onApply: () => void;
   onDismiss: () => void;
 }) {
@@ -183,6 +204,11 @@ function PendingChangeCard({
 
   return (
     <div className="w-full max-w-[90%] overflow-hidden rounded-xl border border-border bg-background">
+      {order != null && (
+        <p className="border-b border-border/60 px-3 py-1 text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
+          Cambio {order}
+        </p>
+      )}
       {preview ? (
         <>
           <div className="flex items-center gap-2.5 border-b border-border/60 px-3 py-2">
@@ -1255,6 +1281,21 @@ export function ChatScreen({
     if (!trimmed) return;
 
     if (isMenuFreeText) {
+      // "sí/ok" no aplica mutaciones: evita el loop de confirmación por prosa.
+      if (isAffirmativeConfirm(trimmed) && countOpenPendings(messages) > 0) {
+        await appendToSession(activeConvId, [
+          { id: crypto.randomUUID(), role: "user", body: trimmed },
+          {
+            id: crypto.randomUUID(),
+            role: "assistant",
+            body:
+              "Para guardar el cambio toca Aplicar en la tarjeta de arriba (o Enter con el composer vacío). Un 'sí' en el chat no alcanza.",
+          },
+        ]);
+        setText("");
+        clearDraft(activeConvId);
+        return;
+      }
       await runLlm(trimmed);
       return;
     }
@@ -1687,20 +1728,25 @@ export function ChatScreen({
                 )}
 
                 {m.role === "assistant" &&
-                  m.meta?.pendingChanges
-                    ?.filter((c) => c.status === "pending")
-                    .filter(
-                      (c) =>
-                        !c.recommendationId ||
-                        !m.meta?.recommendationIds?.includes(
-                          c.recommendationId,
-                        ),
-                    )
-                    .map((change) => (
+                  (() => {
+                    const visiblePendings =
+                      m.meta?.pendingChanges
+                        ?.filter((c) => c.status === "pending")
+                        .filter(
+                          (c) =>
+                            !c.recommendationId ||
+                            !m.meta?.recommendationIds?.includes(
+                              c.recommendationId,
+                            ),
+                        ) ?? [];
+                    return visiblePendings.map((change, idx) => (
                       <PendingChangeCard
                         key={change.id}
                         change={change}
                         disabled={busy}
+                        order={
+                          visiblePendings.length > 1 ? idx + 1 : undefined
+                        }
                         enterHint={latestPending?.change.id === change.id}
                         onApply={() =>
                           void resolvePendingChange(m.id, change, "apply")
@@ -1709,7 +1755,8 @@ export function ChatScreen({
                           void resolvePendingChange(m.id, change, "dismiss")
                         }
                       />
-                    ))}
+                    ));
+                  })()}
 
                 {m.role === "assistant" &&
                   m.meta?.recommendationIds?.map((rid) => {

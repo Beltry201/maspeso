@@ -1,15 +1,7 @@
 import { matchMerchant } from "../../import/merchants";
-import { parseAmountToMinor } from "../../parse-amount";
+import { extractEmailAmount } from "./extract-amount";
+import { extractMovementWhen } from "./movement-when";
 import type { EmailParser, EmailParserContext, ParsedMovement } from "./types";
-
-const NEQUI_AMOUNT_RE =
-  /\$\s*([\d]{1,3}(?:\.\d{3})*(?:,\d{2})?|\d+(?:,\d{2})?)/i;
-
-function extractAmount(text: string): number | null {
-  const m = text.match(NEQUI_AMOUNT_RE);
-  if (!m?.[1]) return null;
-  return parseAmountToMinor(m[1], "COP");
-}
 
 function isNequi(ctx: EmailParserContext): boolean {
   const hay = `${ctx.from} ${ctx.subject} ${ctx.bodyText}`.toLowerCase();
@@ -37,10 +29,10 @@ function enrichMovement(
 function parseNequi(ctx: EmailParserContext): ParsedMovement | null {
   const text = `${ctx.subject}\n${ctx.bodyText}`;
   const lower = text.toLowerCase();
-  const amountMinor = extractAmount(text);
+  const amountMinor = extractEmailAmount(text);
   if (amountMinor == null || amountMinor <= 0) return null;
 
-  const bookedAt = ctx.receivedAt.slice(0, 10);
+  const bookedAt = extractMovementWhen(text, ctx.receivedAt);
 
   if (lower.includes("recibiste") || lower.includes("te enviaron")) {
     const fromMatch = text.match(/(?:de|desde)\s+([A-Za-z0-9\s*.-]{3,40})/i);

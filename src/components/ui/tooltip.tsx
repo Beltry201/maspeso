@@ -35,6 +35,7 @@ function TooltipTrigger({
 function TooltipContent({
   className,
   sideOffset = 6,
+  collisionPadding = 8,
   children,
   ...props
 }: React.ComponentProps<typeof TooltipPrimitive.Content>) {
@@ -43,6 +44,8 @@ function TooltipContent({
       <TooltipPrimitive.Content
         data-slot="tooltip-content"
         sideOffset={sideOffset}
+        collisionPadding={collisionPadding}
+        avoidCollisions
         className={cn(
           "z-50 max-w-64 rounded-lg border border-border bg-background px-3 py-2 text-xs text-foreground shadow-[0_4px_16px_rgba(28,27,25,0.12)]",
           className,

@@ -1,5 +1,6 @@
 import { Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { HoverTip } from "@/components/ui/hover-tip";
 import { formatMoney } from "@/lib/money";
 import type {
   CashflowByCurrency,
@@ -175,9 +176,14 @@ export function CashflowCharts({
               {months.map((m, i) => {
                 const nearEnd = i >= months.length - 2;
                 return (
-                  <div
+                  <HoverTip
                     key={m.periodMonth}
-                    className="group relative flex min-w-0 flex-1 flex-col items-center gap-1.5"
+                    side="top"
+                    align={nearEnd ? "end" : i === 0 ? "start" : "center"}
+                    gap={8}
+                    className="relative flex min-w-0 flex-1 flex-col items-center gap-1.5"
+                    tipClassName="min-w-[10.5rem]"
+                    content={<MonthTooltipBody month={m} />}
                   >
                     <div className="flex h-28 w-full items-end justify-center gap-0.5">
                       <StackedBar
@@ -198,9 +204,7 @@ export function CashflowCharts({
                     <span className="truncate text-[10px] capitalize text-muted-foreground">
                       {monthLabel(m.periodMonth)}
                     </span>
-
-                    <MonthTooltip month={m} nearEnd={nearEnd} first={i === 0} />
-                  </div>
+                  </HoverTip>
                 );
               })}
             </div>
@@ -340,29 +344,12 @@ function currencyBreakdown(by: CashflowByCurrency): Array<{
   }));
 }
 
-function MonthTooltip({
-  month,
-  nearEnd,
-  first,
-}: {
-  month: CashflowMonth;
-  nearEnd: boolean;
-  first: boolean;
-}) {
+function MonthTooltipBody({ month }: { month: CashflowMonth }) {
   const incomeParts = currencyBreakdown(month.incomeByCurrency);
   const expenseParts = currencyBreakdown(month.expenseByCurrency);
 
   return (
-    <div
-      role="tooltip"
-      className={`pointer-events-none absolute bottom-full z-20 mb-2 w-max min-w-[10.5rem] rounded-xl border border-border bg-background px-3 py-2.5 opacity-0 shadow-[0_8px_24px_rgba(28,27,25,0.12)] transition-opacity duration-150 group-hover:opacity-100 ${
-        nearEnd
-          ? "right-0"
-          : first
-            ? "left-0"
-            : "left-1/2 -translate-x-1/2"
-      }`}
-    >
+    <>
       <p className="mb-2 text-xs font-medium capitalize text-foreground">
         {monthLabel(month.periodMonth, "long")}
       </p>
@@ -427,7 +414,7 @@ function MonthTooltip({
       <p className="mt-1.5 text-[10px] text-muted-foreground">
         {month.entryCount} movimientos · equiv. USD
       </p>
-    </div>
+    </>
   );
 }
 
@@ -471,38 +458,40 @@ function ExpenseCategories({
 
       <ul className="flex flex-col gap-2.5">
             {visible.map((c) => (
-              <li
-                key={c.category}
-                className="group/cat relative"
-                title={`${c.label}: ${formatMoney(c.amountUsdCents, "USD")} (${Math.round(c.share * 100)}%)`}
-              >
-                <div className="mb-1 flex items-baseline justify-between gap-3 text-sm">
-                  <span className="text-muted-foreground transition-colors group-hover/cat:text-foreground">
-                    {c.label}
-                  </span>
-                  <span className="tabular shrink-0 text-foreground">
-                    {formatUsdCompact(c.amountUsdCents)}
-                  </span>
-                </div>
-                <div className="h-1.5 overflow-hidden rounded-full bg-foreground/10">
-                  <div
-                    className="h-full rounded-full bg-foreground/35 transition-colors group-hover/cat:bg-foreground/50"
-                    style={{
-                      width: `${Math.max(2, Math.round(c.share * 100))}%`,
-                    }}
-                  />
-                </div>
-                <div
-                  role="tooltip"
-                  className="pointer-events-none absolute left-0 top-full z-20 mt-1.5 w-max rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs opacity-0 shadow-[0_8px_24px_rgba(28,27,25,0.12)] transition-opacity duration-150 group-hover/cat:opacity-100"
+              <li key={c.category}>
+                <HoverTip
+                  side="bottom"
+                  align="start"
+                  className="group/cat"
+                  tipClassName="rounded-lg px-2.5 py-1.5"
+                  content={
+                    <>
+                      <span className="tabular text-foreground">
+                        {formatMoney(c.amountUsdCents, "USD")}
+                      </span>
+                      <span className="ml-2 text-muted-foreground">
+                        {Math.round(c.share * 100)}% del egreso
+                      </span>
+                    </>
+                  }
                 >
-                  <span className="tabular text-foreground">
-                    {formatMoney(c.amountUsdCents, "USD")}
-                  </span>
-                  <span className="ml-2 text-muted-foreground">
-                    {Math.round(c.share * 100)}% del egreso
-                  </span>
-                </div>
+                  <div className="mb-1 flex items-baseline justify-between gap-3 text-sm">
+                    <span className="text-muted-foreground transition-colors group-hover/cat:text-foreground">
+                      {c.label}
+                    </span>
+                    <span className="tabular shrink-0 text-foreground">
+                      {formatUsdCompact(c.amountUsdCents)}
+                    </span>
+                  </div>
+                  <div className="h-1.5 overflow-hidden rounded-full bg-foreground/10">
+                    <div
+                      className="h-full rounded-full bg-foreground/35 transition-colors group-hover/cat:bg-foreground/50"
+                      style={{
+                        width: `${Math.max(2, Math.round(c.share * 100))}%`,
+                      }}
+                    />
+                  </div>
+                </HoverTip>
               </li>
             ))}
             {rest && (

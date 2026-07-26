@@ -125,6 +125,7 @@ Vas a escribir el BRIEFING de la pantalla principal a partir del estado real del
 - Cada item: title corto (máx ~50 chars), detail 1–2 frases con el número clave, seed = instrucción en español para continuar esa conversación en el chat del agente (o null).
 - debtOrder: TODAS las deudas pendientes ordenadas por ataque (primero la que más cuesta: tasa alta / interestNote caro; si no hay tasa, la más urgente por fecha). why = una línea simple del porqué.
 - Si faltan datos clave (saldos de cuentas, tasas de deudas), uno de los items debe pedir el que más mueve el número.
+- Si foto.libreIncompleto es true, NO celebres el libre como holgura: di que falta cuota y pide la de la deuda listada.
 
 Responde SOLO con JSON válido:
 {"headline": string, "items": [{"kind": "alert"|"opportunity"|"action", "title": string, "detail": string, "seed": string|null}], "debtOrder": [{"id": string, "label": string, "why": string}]}`;
@@ -141,6 +142,8 @@ function briefingUserText(
     foto: {
       libreEsteMes:
         picture.freeThisMonthCop == null ? null : fm(picture.freeThisMonthCop),
+      libreIncompleto: picture.freeIncomplete,
+      deudasSinCuota: picture.debtsMissingMinPayment,
       ingresoMes: fm(picture.incomeMonthCop),
       obligacionesMes: fm(picture.obligationsMonthCop),
       runwayMeses: picture.runwayMonths,

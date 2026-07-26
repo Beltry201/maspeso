@@ -1,5 +1,6 @@
 import { useCallback, useRef, useState } from "react";
 import { Minus, Plus, Upload } from "lucide-react";
+import { AnchoredTip } from "@/components/ui/anchored-tip";
 import { Button } from "@/components/ui/button";
 import { computeCashflowForecast } from "@/lib/cashflow-forecast";
 import { convertMinor, formatMoney, type FxRates } from "@/lib/money";
@@ -437,12 +438,13 @@ export function CashflowForecastChart({
         </svg>
 
         {hover && hoverIdx != null && (
-          <div
-            className="pointer-events-none absolute z-10 min-w-[8.5rem] rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs shadow-[0_4px_16px_rgba(28,27,25,0.1)]"
-            style={{
-              left: `clamp(0px, calc(${(x(hoverIdx) / W) * 100}% - 4.25rem), calc(100% - 9rem))`,
-              top: 8,
-            }}
+          <AnchoredTip
+            open
+            svgRef={svgRef}
+            svgX={x(hoverIdx)}
+            svgY={y(hover.baseMinor)}
+            placement="top"
+            className="min-w-[8.5rem]"
           >
             <p className="text-muted-foreground capitalize">
               {monthLong(hover.periodMonth)}
@@ -459,7 +461,7 @@ export function CashflowForecastChart({
                   {formatMoney(hover.optimisticMinor, baseCurrency)}
                 </p>
               )}
-          </div>
+          </AnchoredTip>
         )}
       </div>
 

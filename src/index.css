@@ -32,6 +32,14 @@
   --border: #d4cfc4;
   --input: #d4cfc4;
   --ring: #0f6e56;
+
+  /* Series del plan de pagos (orden de ataque) */
+  --plan-debt-1: #0f6e56;
+  --plan-debt-2: #c47f17;
+  --plan-debt-3: #3d6b8a;
+  --plan-debt-4: #8b5e4b;
+  --plan-debt-5: #5a7a62;
+  --plan-debt-6: #7a6540;
 }
 
 /* Dark: misma familia graphite & signal, superficies elevadas sin neon. */
@@ -59,6 +67,13 @@
   --border: #3d3933;
   --input: #3d3933;
   --ring: #2a9b78;
+
+  --plan-debt-1: #2a9b78;
+  --plan-debt-2: #d9a03a;
+  --plan-debt-3: #6b9bb8;
+  --plan-debt-4: #c4896a;
+  --plan-debt-5: #7d9b76;
+  --plan-debt-6: #b8a06a;
 }
 
 @theme inline {

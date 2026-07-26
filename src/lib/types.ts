@@ -197,6 +197,13 @@ export type LiquiditySummary = {
 export type MoneyPicture = {
   /** Montos `*Cop` / `*CopMinor` están en unidades menores de `baseCurrency`. */
   freeThisMonthCop: number | null;
+  /**
+   * true si hay ingreso pero al menos una deuda activa sin cuota/mínimo:
+   * freeThisMonthCop no es holgura confiable para vivir.
+   */
+  freeIncomplete: boolean;
+  /** Labels de deudas activas sin minPayment (máx. unas pocas para UI/agente). */
+  debtsMissingMinPayment: string[];
   incomeMonthCop: number;
   obligationsMonthCop: number;
   runwayMonths: number | null;
@@ -441,4 +448,5 @@ export type InterceptProposal = {
   subject?: string | null;
   fromAddress?: string | null;
   parserKey?: string | null;
+  receivedAt?: string | null;
 };

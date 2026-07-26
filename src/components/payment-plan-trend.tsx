@@ -1,7 +1,12 @@
 import { useCallback, useMemo, useRef, useState } from "react";
-import type { PlanCurvePoint } from "@/lib/payment-plan";
+import {
+  planDebtColor,
+  type PlanAllocationLine,
+  type PlanCurvePoint,
+} from "@/lib/payment-plan";
 import { formatMoney } from "@/lib/money";
 import type { Currency } from "@/lib/types";
+import { AnchoredTip } from "@/components/ui/anchored-tip";
 
 const W = 480;
 const H = 140;
@@ -10,6 +15,7 @@ const PAD = { t: 14, r: 12, b: 22, l: 52 };
 type Props = {
   curve: PlanCurvePoint[];
   baselineCurve: PlanCurvePoint[];
+  allocations: PlanAllocationLine[];
   baseCurrency?: Currency;
 };
 
@@ -32,10 +38,11 @@ function pathFrom(
     .join(" ");
 }
 
-/** Curva saldo deudas → 0. Ghost = ritmo mínimo. Hover con detalle. */
+/** Curva saldo por deuda + ghost ritmo mínimo. Hover con detalle. */
 export function PaymentPlanTrend({
   curve,
   baselineCurve,
+  allocations,
   baseCurrency = "COP",
 }: Props) {
   const svgRef = useRef<SVGSVGElement>(null);
@@ -47,6 +54,16 @@ export function PaymentPlanTrend({
     return m;
   }, [baselineCurve]);
 
+  const debtSeries = useMemo(
+    () =>
+      allocations.map((a, i) => ({
+        debtId: a.debtId,
+        label: a.label,
+        color: planDebtColor(i),
+      })),
+    [allocations],
+  );
+
   const series = useMemo(
     () =>
       curve.map((p) => ({
@@ -54,6 +71,7 @@ export function PaymentPlanTrend({
         monthIndex: p.monthIndex,
         plan: p.balanceCop,
         baseline: baselineByMonth.get(p.month) ?? null,
+        byDebt: p.byDebt,
       })),
     [curve, baselineByMonth],
   );
@@ -62,7 +80,7 @@ export function PaymentPlanTrend({
   const plotW = W - PAD.l - PAD.r;
   const plotH = H - PAD.t - PAD.b;
 
-  const { maxY, planPath, basePath, x, y } = useMemo(() => {
+  const { maxY, planPath, basePath, debtPaths, x, y } = useMemo(() => {
     const max = Math.max(
       1,
       ...series.map((p) => p.plan),
@@ -83,10 +101,18 @@ export function PaymentPlanTrend({
       ),
       basePath:
         alignedBase.length > 1 ? pathFrom(alignedBase, xAt, yAt) : "",
+      debtPaths: debtSeries.map((d) => ({
+        ...d,
+        d: pathFrom(
+          series.map((p) => ({ balance: p.byDebt[d.debtId] ?? 0 })),
+          xAt,
+          yAt,
+        ),
+      })),
       x: xAt,
       y: yAt,
     };
-  }, [series, n, plotW, plotH]);
+  }, [series, debtSeries, n, plotW, plotH]);
 
   const onMove = useCallback(
     (e: React.MouseEvent<SVGSVGElement>) => {
@@ -126,11 +152,10 @@ export function PaymentPlanTrend({
           viewBox={`0 0 ${W} ${H}`}
           className="h-auto w-full cursor-crosshair text-foreground"
           role="img"
-          aria-label="Tendencia del saldo de deudas bajo el plan. Pasa el cursor para ver el saldo por mes."
+          aria-label="Tendencia del saldo por deuda bajo el plan. Pasa el cursor para ver el saldo por mes."
           onMouseMove={onMove}
           onMouseLeave={() => setHoverIdx(null)}
         >
-          {/* Eje Y suave */}
           <text
             x={PAD.l - 6}
             y={PAD.t + 3}
@@ -168,32 +193,50 @@ export function PaymentPlanTrend({
               strokeDasharray="4 4"
             />
           )}
+
+          {/* Total del plan: envolvente suave */}
           <path
             d={planPath}
             fill="none"
             stroke="currentColor"
-            strokeWidth={2}
+            strokeOpacity={0.18}
+            strokeWidth={1.5}
             strokeLinecap="round"
             strokeLinejoin="round"
           />
 
-          {/* Puntos sutiles; el activo destaca */}
+          {debtPaths.map((dp) => (
+            <path
+              key={dp.debtId}
+              d={dp.d}
+              fill="none"
+              stroke={dp.color}
+              strokeWidth={2}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          ))}
+
           {series.map((p, i) => {
             const focused = hoverIdx === i;
             const isEnd = i === n - 1 || i === 0;
             if (!focused && !isEnd && n > 24 && i % Math.ceil(n / 12) !== 0) {
               return null;
             }
-            return (
-              <circle
-                key={p.month}
-                cx={x(i)}
-                cy={y(p.plan)}
-                r={focused ? 3.5 : isEnd ? 2.5 : 1.75}
-                fill="var(--foreground)"
-                opacity={focused ? 1 : isEnd ? 0.55 : 0.25}
-              />
-            );
+            return debtSeries.map((d) => {
+              const bal = p.byDebt[d.debtId] ?? 0;
+              if (bal <= 0 && !focused && !isEnd) return null;
+              return (
+                <circle
+                  key={`${d.debtId}-${p.month}`}
+                  cx={x(i)}
+                  cy={y(bal)}
+                  r={focused ? 3.25 : isEnd ? 2.25 : 1.5}
+                  fill={d.color}
+                  opacity={focused ? 1 : isEnd ? 0.7 : 0.35}
+                />
+              );
+            });
           })}
 
           {hoverIdx != null && (
@@ -218,14 +261,20 @@ export function PaymentPlanTrend({
                   strokeDasharray="2 2"
                 />
               )}
-              <circle
-                cx={x(hoverIdx)}
-                cy={y(active.plan)}
-                r={4.5}
-                fill="var(--background)"
-                stroke="var(--foreground)"
-                strokeWidth={1.75}
-              />
+              {debtSeries.map((d) => {
+                const bal = active.byDebt[d.debtId] ?? 0;
+                return (
+                  <circle
+                    key={d.debtId}
+                    cx={x(hoverIdx)}
+                    cy={y(bal)}
+                    r={4}
+                    fill="var(--background)"
+                    stroke={d.color}
+                    strokeWidth={1.75}
+                  />
+                );
+              })}
             </g>
           )}
 
@@ -249,7 +298,6 @@ export function PaymentPlanTrend({
             </text>
           )}
 
-          {/* Hit area */}
           <rect
             x={PAD.l}
             y={PAD.t}
@@ -260,37 +308,76 @@ export function PaymentPlanTrend({
         </svg>
 
         {hoverIdx != null && (
-          <div
-            className="pointer-events-none absolute z-10 min-w-[10rem] rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs shadow-[0_4px_16px_rgba(28,27,25,0.1)]"
-            style={{
-              left: `clamp(0px, calc(${(x(hoverIdx) / W) * 100}% - 5rem), calc(100% - 10.5rem))`,
-              top: 4,
-            }}
+          <AnchoredTip
+            open
+            svgRef={svgRef}
+            svgX={x(hoverIdx)}
+            svgY={y(active.plan)}
+            placement="top"
+            className="min-w-[11rem] max-w-[14rem]"
           >
             <p className="capitalize text-muted-foreground">
               {active.monthIndex === 0
                 ? "Hoy"
                 : monthLong(active.month)}
             </p>
-            <p className="mt-0.5 font-medium tabular-nums text-foreground">
-              {formatMoney(active.plan, baseCurrency)}
+            <ul className="mt-1 space-y-0.5">
+              {debtSeries.map((d) => {
+                const bal = active.byDebt[d.debtId] ?? 0;
+                return (
+                  <li
+                    key={d.debtId}
+                    className="flex items-baseline justify-between gap-2"
+                  >
+                    <span className="flex min-w-0 items-center gap-1.5 truncate text-muted-foreground">
+                      <span
+                        className="size-1.5 shrink-0 rounded-[2px]"
+                        style={{ background: d.color }}
+                        aria-hidden
+                      />
+                      <span className="truncate">{d.label}</span>
+                    </span>
+                    <span className="shrink-0 tabular-nums text-foreground">
+                      {formatMoney(bal, baseCurrency)}
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+            <p className="mt-1 border-t border-border/50 pt-1 font-medium tabular-nums text-foreground">
+              Total {formatMoney(active.plan, baseCurrency)}
             </p>
-            {active.baseline != null && (
-              <p className="mt-0.5 text-[11px] tabular-nums text-muted-foreground">
-                Mínimas: {formatMoney(active.baseline, baseCurrency)}
-              </p>
-            )}
-          </div>
+          </AnchoredTip>
         )}
       </div>
 
-      {/* Detalle persistente: mes activo (hover o hoy) */}
       <div className="mt-3 space-y-1.5 border-t border-border/50 pt-3">
         <p className="text-xs capitalize text-muted-foreground">
           {active.monthIndex === 0 ? "Hoy" : monthLong(active.month)}
           {hoverIdx == null ? " · inicio" : ""}
         </p>
-        <div className="flex items-baseline justify-between gap-3">
+        {debtSeries.map((d) => {
+          const bal = active.byDebt[d.debtId] ?? 0;
+          return (
+            <div
+              key={d.debtId}
+              className="flex items-baseline justify-between gap-3"
+            >
+              <p className="flex min-w-0 items-center gap-2 text-sm text-muted-foreground">
+                <span
+                  className="size-2 shrink-0 rounded-[2px]"
+                  style={{ background: d.color }}
+                  aria-hidden
+                />
+                <span className="truncate">{d.label}</span>
+              </p>
+              <p className="shrink-0 text-sm tabular-nums text-foreground">
+                {formatMoney(bal, baseCurrency)}
+              </p>
+            </div>
+          );
+        })}
+        <div className="flex items-baseline justify-between gap-3 border-t border-border/40 pt-1.5">
           <p className="text-sm text-muted-foreground">Con el plan</p>
           <p className="text-sm font-medium tabular-nums text-foreground">
             {formatMoney(active.plan, baseCurrency)}
@@ -318,7 +405,7 @@ export function PaymentPlanTrend({
 
       {basePath && (
         <p className="mt-2 text-[11px] text-muted-foreground">
-          Línea punteada: a ritmo de cuotas mínimas
+          Línea punteada: total a ritmo de cuotas mínimas
         </p>
       )}
     </div>
