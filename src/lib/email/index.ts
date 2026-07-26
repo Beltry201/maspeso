@@ -2,6 +2,7 @@ export {
   confirmProposal,
   dismissProposal,
   listPendingProposals,
+  reparsePendingProposals,
   updateProposalDraft,
 } from "./proposals";
 export { countPendingProposals } from "./ingest";
@@ -11,6 +12,7 @@ export {
   getPrimaryMailbox,
   hasEmailConnected,
   listConnectedMailboxes,
+  refreshInterceptInbox,
   syncAllMailboxes,
   syncEmailMailbox,
   setMailboxInstruments,

@@ -1,8 +1,6 @@
-import { Plus, Upload } from "lucide-react";
+import { Plus, RefreshCw, Upload } from "lucide-react";
 import { CashflowCharts } from "@/components/cashflow-charts";
-import {
-  InterceptInbox,
-} from "@/components/intercept-inbox";
+import { InterceptInbox } from "@/components/intercept-inbox";
 import { MovementsTable } from "@/components/movements-table";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -12,12 +10,14 @@ type Props = {
   cashflow: CashflowSnapshot | null;
   pendingCount: number;
   interceptRefreshKey: number;
+  emailSyncing?: boolean;
   onImport: () => void;
   onManualEntry: () => void;
   onSortOther: () => void;
   onOpenAccounts: () => void;
   onInterceptChanged: () => void;
   onOpenEmailSetup: () => void;
+  onRefreshEmails: () => void;
 };
 
 /** Job: ver cómo viene el flujo — y sumar un movimiento a mano. */
@@ -25,12 +25,14 @@ export function MovimientoView({
   cashflow,
   pendingCount,
   interceptRefreshKey,
+  emailSyncing = false,
   onImport,
   onManualEntry,
   onSortOther,
   onOpenAccounts,
   onInterceptChanged,
   onOpenEmailSetup,
+  onRefreshEmails,
 }: Props) {
   const hasCashflow = cashflow && cashflow.months.length > 0;
   const hasPending = pendingCount > 0;
@@ -87,6 +89,20 @@ export function MovimientoView({
             <Button
               type="button"
               size="sm"
+              variant="outline"
+              disabled={emailSyncing}
+              className="gap-1.5"
+              onClick={onRefreshEmails}
+            >
+              <RefreshCw
+                className={`size-3.5 ${emailSyncing ? "animate-spin" : ""}`}
+                aria-hidden
+              />
+              Buscar correos
+            </Button>
+            <Button
+              type="button"
+              size="sm"
               variant="ghost"
               onClick={onOpenEmailSetup}
             >
@@ -119,6 +135,7 @@ export function MovimientoView({
             <InterceptInbox
               refreshKey={interceptRefreshKey}
               onChanged={onInterceptChanged}
+              showRefresh={false}
             />
           </TabsContent>
         )}

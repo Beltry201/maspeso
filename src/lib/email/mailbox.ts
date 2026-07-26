@@ -255,6 +255,16 @@ export async function syncAllMailboxes(): Promise<SyncAllResult> {
   return total;
 }
 
+export type RefreshInterceptResult = SyncAllResult & { reparsed: number };
+
+/** Sync IMAP + re-parsea pendientes (corrige montos con parser nuevo). */
+export async function refreshInterceptInbox(): Promise<RefreshInterceptResult> {
+  const sync = await syncAllMailboxes();
+  const { reparsePendingProposals } = await import("./proposals");
+  const { updated } = await reparsePendingProposals();
+  return { ...sync, reparsed: updated };
+}
+
 export async function hasEmailConnected(): Promise<boolean> {
   const list = await listConnectedMailboxes();
   return list.length > 0;

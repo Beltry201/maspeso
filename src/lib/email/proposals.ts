@@ -1,7 +1,9 @@
 import { getDb } from "../db";
 import { newId } from "../ids";
 import type { InterceptProposal } from "../types";
+import { movementDedupeKey } from "./dedupe";
 import { markProposalStatus } from "./ingest";
+import { parseBankEmail } from "./parsers";
 
 type ProposalRow = {
   id: string;
@@ -26,6 +28,8 @@ type ProposalRow = {
   subject: string | null;
   from_address: string | null;
   parser_key: string | null;
+  received_at: string | null;
+  body_text?: string | null;
 };
 
 function mapProposal(row: ProposalRow): InterceptProposal {
@@ -52,11 +56,12 @@ function mapProposal(row: ProposalRow): InterceptProposal {
     subject: row.subject,
     fromAddress: row.from_address,
     parserKey: row.parser_key,
+    receivedAt: row.received_at,
   };
 }
 
 const PROPOSAL_SELECT = `
-  SELECT p.*, m.subject, m.from_address, m.parser_key
+  SELECT p.*, m.subject, m.from_address, m.parser_key, m.received_at
   FROM intercept_proposal p
   JOIN email_message m ON m.id = p.email_message_id
 `;
@@ -177,4 +182,89 @@ export async function updateProposalDraft(
       [patch.label.trim(), proposalId],
     );
   }
+}
+
+/**
+ * Vuelve a parsear propuestas pendientes desde el cuerpo del correo guardado.
+ * Corrige montos/labels cuando el parser mejoró (sin re-descargar IMAP).
+ */
+export async function reparsePendingProposals(): Promise<{ updated: number }> {
+  const db = await getDb();
+  const rows = await db.select<ProposalRow[]>(
+    `SELECT p.*, m.subject, m.from_address, m.parser_key, m.received_at, m.body_text
+     FROM intercept_proposal p
+     JOIN email_message m ON m.id = p.email_message_id
+     WHERE p.status = 'pending'`,
+  );
+
+  let updated = 0;
+  for (const row of rows) {
+    const movement = parseBankEmail({
+      from: row.from_address ?? "",
+      subject: row.subject ?? "",
+      bodyText: row.body_text ?? row.raw_description ?? "",
+      receivedAt: row.received_at ?? row.booked_at,
+    });
+    if (!movement) continue;
+
+    const dedupeKey = await movementDedupeKey({
+      instrumentId: row.instrument_id,
+      bookedAt: movement.bookedAt,
+      direction: movement.direction,
+      amountMinor: movement.amountMinor,
+      label: movement.label,
+    });
+
+    const changed =
+      row.amount_minor !== movement.amountMinor ||
+      row.booked_at !== movement.bookedAt ||
+      row.label !== movement.label ||
+      row.direction !== movement.direction ||
+      row.dedupe_key !== dedupeKey ||
+      (row.parser_key ?? "") !== movement.parserKey;
+
+    if (!changed) continue;
+
+    await db.execute(
+      `UPDATE intercept_proposal SET
+         booked_at = $1,
+         period_month = $2,
+         direction = $3,
+         amount_minor = $4,
+         currency = $5,
+         category = $6,
+         label = $7,
+         raw_description = $8,
+         merchant_key = $9,
+         is_subscription = $10,
+         confidence = $11,
+         dedupe_key = $12
+       WHERE id = $13 AND status = 'pending'`,
+      [
+        movement.bookedAt,
+        movement.bookedAt.slice(0, 7),
+        movement.direction,
+        movement.amountMinor,
+        movement.currency,
+        movement.category,
+        movement.label,
+        movement.rawDescription,
+        movement.merchantKey,
+        movement.isSubscription ? 1 : 0,
+        movement.confidence,
+        dedupeKey,
+        row.id,
+      ],
+    );
+
+    // Actualiza parser_key en el mensaje (trazabilidad)
+    await db.execute(
+      `UPDATE email_message SET parser_key = $1, parse_status = 'parsed' WHERE id = $2`,
+      [movement.parserKey, row.email_message_id],
+    );
+
+    updated += 1;
+  }
+
+  return { updated };
 }
