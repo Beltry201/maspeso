@@ -59,6 +59,7 @@ import {
   type NotificationPrefs,
 } from "@/lib/alerts";
 import type { AgentTone, ProfileActivity } from "@/lib/types";
+import { isMacPlatform } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
 
 export type SettingsSection =
@@ -279,13 +280,15 @@ function NotificationsSection() {
     <div className="flex flex-col gap-6">
       <div>
         <p className="text-sm text-muted-foreground leading-relaxed">
-          Avisos en tu Mac para pagos y movimientos. Tus datos no salen de la
-          máquina.
+          Avisos en tu equipo para pagos y movimientos. Tus datos no salen de
+          esta máquina.
         </p>
       </div>
 
       <div className="flex flex-col gap-2">
-        <Label className="text-xs">Notification Center</Label>
+        <Label className="text-xs">
+          {isMacPlatform() ? "Notification Center" : "Notificaciones del sistema"}
+        </Label>
         <div className="flex flex-wrap gap-2">
           <Button
             type="button"
@@ -328,7 +331,9 @@ function NotificationsSection() {
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="os">App + Mac</SelectItem>
+                <SelectItem value="os">
+                  App + {isMacPlatform() ? "Mac" : "sistema"}
+                </SelectItem>
                 <SelectItem value="in_app">Solo en la app</SelectItem>
                 <SelectItem value="off">Apagado</SelectItem>
               </SelectContent>
@@ -340,8 +345,8 @@ function NotificationsSection() {
       <div className="flex flex-col gap-2">
         <Label className="text-xs">Horas quietas</Label>
         <p className="text-xs text-muted-foreground">
-          Sin avisos del Mac de {prefs.quietHoursStart} a {prefs.quietHoursEnd}{" "}
-          (Bogotá).
+          Sin avisos del sistema de {prefs.quietHoursStart} a{" "}
+          {prefs.quietHoursEnd} (Bogotá).
         </p>
         <div className="flex flex-wrap items-center gap-2">
           <Input
@@ -734,8 +739,10 @@ function DangerSection({ onResetDone }: { onResetDone: () => void }) {
       <div className="flex flex-col gap-1 border-t border-border pt-5">
         <p className="text-sm font-medium text-foreground">Desinstalar</p>
         <p className="text-xs leading-relaxed text-muted-foreground">
-          En macOS: arrastra Maspeso a la Papelera. Si ya borraste los datos
-          arriba, no queda ledger en el disco de la app.
+          {isMacPlatform()
+            ? "En macOS: arrastra Maspeso a la Papelera."
+            : "En Windows: desinstala Maspeso desde Configuración → Aplicaciones, o usa el desinstalador del menú Inicio."}{" "}
+          Si ya borraste los datos arriba, no queda ledger en el disco de la app.
         </p>
       </div>
 

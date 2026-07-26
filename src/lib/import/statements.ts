@@ -472,7 +472,7 @@ export async function getStatementDetail(
 }
 
 /**
- * Pide Touch ID / credencial del sistema y abre el archivo original.
+ * Pide Touch ID / Windows Hello / credencial del sistema y abre el archivo original.
  * Si no hay biometría, abre igual (archivo ya está en AppData local).
  */
 export async function openStatementFile(relpath: string): Promise<void> {
@@ -481,7 +481,7 @@ export async function openStatementFile(relpath: string): Promise<void> {
     if (status.isAvailable) {
       await authenticate("Desbloquear extracto bancario", {
         allowDeviceCredential: true,
-        fallbackTitle: "Usar contraseña del Mac",
+        fallbackTitle: "Usar PIN o contraseña del equipo",
         cancelTitle: "Cancelar",
       });
     }

@@ -228,13 +228,14 @@ Una `intercept_proposal` en `pending` alimenta el kind `intercept_pending` del d
 - Confirmación por defecto manual; auto solo con regla explícita.
 - Primeros parsers: Bancolombia + Nequi.
 - `ledger_entry` es la única verdad de Movimiento; propuestas no cuentan en cashflow hasta confirmar.
+- Credencial IMAP: Keychain (macOS) / Credential Manager (Windows) vía `keyring` por target.
 
 ## Aún abiertos
 
 - Guardar `.eml` completo vs solo `body_text`.
 - Reconciliación automática propuesta ↔ línea de extracto mensual.
 - Parser Davivienda / Bold / Nu Colombia — bajo demanda.
-- Windows/Linux: Keychain equivalente cuando port plataforma.
+- Linux: keyring nativo cuando se porte plataforma.
 
 ## Relación con imports
 
@@ -250,7 +251,7 @@ Una `intercept_proposal` en `pending` alimenta el kind `intercept_pending` del d
 2. Propuesta visible en bandeja con monto, fecha, label correctos.
 3. Confirmar → `ledger_entry` con `source_kind=email` y aparece en Movimiento/cashflow.
 4. Re-ingestar mismo Message-ID → sin duplicar propuesta ni ledger.
-5. Credencial IMAP en Keychain; no aparece en export JSON de debug.
+5. Credencial IMAP en Keychain / Credential Manager; no aparece en export JSON de debug.
 
 ## Archivos de código (orientación)
 

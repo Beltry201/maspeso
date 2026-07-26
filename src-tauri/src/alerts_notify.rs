@@ -1,7 +1,8 @@
 //! Notificaciones OS con error real (el plugin traga el Result de show).
 //!
-//! En `tauri dev` (binario sin .app) notify-rust usa `com.apple.Terminal`, que
-//! a menudo **no aparece** en Ajustes → Notificaciones. Fallback: `osascript`.
+//! En macOS `tauri dev` (binario sin .app) notify-rust usa `com.apple.Terminal`,
+//! que a menudo **no aparece** en Ajustes → Notificaciones. Fallback: `osascript`.
+//! En Windows: toast vía notify-rust sin sonido macOS.
 
 use notify_rust::Notification;
 
@@ -16,13 +17,15 @@ pub fn alerts_send_os_notification(title: String, body: String) -> Result<(), St
         let _ = notify_rust::set_application("app.maspeso.desktop");
     }
 
-    Notification::new()
-        .summary(&title)
-        .body(&body)
-        .sound_name("Glass")
-        .show()
-        .map(|_| ())
-        .map_err(|e| e.to_string())
+    let mut n = Notification::new();
+    n.summary(&title).body(&body);
+
+    #[cfg(target_os = "macos")]
+    {
+        n.sound_name("Glass");
+    }
+
+    n.show().map(|_| ()).map_err(|e| e.to_string())
 }
 
 #[cfg(target_os = "macos")]

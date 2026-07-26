@@ -882,7 +882,7 @@ export async function advanceOnboarding(
           replies: [
             ...replies,
             assistant(
-              "Te abrí Integraciones. Tu correo no sale de tu Mac: solo leemos la carpeta que tú filtras.",
+              "Te abrí Integraciones. Tu correo no sale de esta máquina: solo leemos la carpeta que tú filtras.",
             ),
           ],
           refreshed: false,
@@ -1821,7 +1821,7 @@ function goLlmAsk(
     replies: [
       ...replies,
       assistant(
-        "Ahora mi cerebro: conecto un modelo de IA para darte diagnóstico y responder lo que quieras. La key queda en tu Mac y tus datos no se suben a ningún lado.",
+        "Ahora mi cerebro: conecto un modelo de IA para darte diagnóstico y responder lo que quieras. La key queda en esta máquina y tus datos no se suben a ningún lado.",
       ),
     ],
     refreshed: false,

@@ -1,0 +1,48 @@
+# Build + publish Windows NSIS on version tags (v*).
+# Beta: unsigned — SmartScreen may warn; friends use "Más información → Ejecutar".
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Build and upload Windows NSIS
+        uses: tauri-apps/tauri-action@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: ${{ github.ref_name }}
+          releaseName: Maspeso ${{ github.ref_name }}
+          releaseBody: |
+            Beta cerrada (amigos).
+
+            **Windows x64** — instalador NSIS (sin firma de código).
+            Si aparece «Windows protegió tu PC»: Más información → Ejecutar de todas formas.
+            Requiere WebView2 (viene con Windows 10/11 recientes).
+
+            macOS: build local o release aparte hasta notarización.
+          releaseDraft: false
+          prerelease: true
+          args: --bundles nsis
