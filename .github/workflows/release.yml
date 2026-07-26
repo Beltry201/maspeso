@@ -51,7 +51,7 @@ jobs:
 
             No descargues Source code (zip/tar.gz).
           releaseDraft: false
-          prerelease: true
+          prerelease: false
           uploadUpdaterJson: true
           updaterJsonPreferNsis: true
           args: --bundles nsis
@@ -98,6 +98,6 @@ jobs:
 
             No descargues Source code (zip/tar.gz).
           releaseDraft: false
-          prerelease: true
+          prerelease: false
           uploadUpdaterJson: true
-          args: --bundles dmg --target aarch64-apple-darwin
+          args: --bundles app,dmg --target aarch64-apple-darwin
