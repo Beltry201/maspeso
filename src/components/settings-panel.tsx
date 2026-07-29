@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { ExternalLink } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -39,9 +40,13 @@ import {
 import {
   exportAnalyticsSnapshot,
   getInstallId,
-  openExportsFolder,
 } from "@/lib/analytics";
+import {
+  exportDiagnosticPack,
+  openDiagnosticsExportsFolder,
+} from "@/lib/diagnostics";
 import { EmailBankSection } from "@/components/email-bank-section";
+import { LLM_KEY_LINKS } from "@/lib/chat-blocks";
 import { getAppVersion } from "@/lib/app-version";
 import { factoryReset } from "@/lib/factory-reset";
 import {
@@ -684,9 +689,28 @@ function LlmModelsSection({ onSaved }: { onSaved?: () => void }) {
   const llmDefs = CONNECTION_DEFS.filter((d) => d.kind === "llm");
   return (
     <div className="flex flex-col gap-6">
-      <p className="text-xs leading-relaxed text-muted-foreground">
-        API keys de modelos. Solo en esta máquina.
-      </p>
+      <div className="flex flex-col gap-2 rounded-lg border border-border/80 bg-card/40 px-3 py-2.5">
+        <p className="text-xs leading-relaxed text-muted-foreground">
+          Una <strong className="font-medium text-foreground">API key</strong> es
+          la clave que te da el proveedor de IA. La pegas aquí y queda solo en
+          esta máquina — tu plata no se sube con ella.
+        </p>
+        <ul className="flex flex-col gap-1 text-[12px]">
+          {LLM_KEY_LINKS.map((l) => (
+            <li key={l.id}>
+              <a
+                href={l.url}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 font-medium text-primary underline-offset-2 hover:underline"
+              >
+                Crear key · {l.label}
+                <ExternalLink className="size-3 opacity-70" aria-hidden />
+              </a>
+            </li>
+          ))}
+        </ul>
+      </div>
       {llmDefs.map((def) => (
         <ConnectionForm
           key={def.id}
@@ -712,28 +736,16 @@ function IntegrationsSection({ onSaved }: { onSaved?: () => void }) {
         <p className="text-xs leading-relaxed text-muted-foreground">
           Herramientas externas que el agente puede usar bajo demanda.
         </p>
-      {integrationDefs.map((def) =>
-        def.comingSoon ? (
-          <div key={def.id} className="flex flex-col gap-1">
-            <p className="text-sm font-medium text-foreground">{def.label}</p>
-            <p className="text-xs leading-relaxed text-muted-foreground">
-              {def.description}
-            </p>
-            <p className="mt-2 text-xs text-muted-foreground">
-              Pronto — aún no se conecta.
-            </p>
-          </div>
-        ) : (
-          <ConnectionForm
-            key={def.id}
-            id={def.id}
-            label={def.label}
-            description={def.description}
-            keyHint={def.keyHint}
-            onSaved={onSaved}
-          />
-        ),
-      )}
+      {integrationDefs.map((def) => (
+        <ConnectionForm
+          key={def.id}
+          id={def.id}
+          label={def.label}
+          description={def.description}
+          keyHint={def.keyHint}
+          onSaved={onSaved}
+        />
+      ))}
       </div>
     </div>
   );
@@ -841,7 +853,24 @@ function AnalyticsExportSection() {
     setStatus("Install ID copiado.");
   }
 
-  async function handleExport() {
+  async function handleExportDiagnostic() {
+    setBusy(true);
+    setStatus(null);
+    try {
+      const res = await exportDiagnosticPack();
+      setStatus(`Exportado: ${res.fileName}`);
+    } catch (err) {
+      setStatus(
+        err instanceof Error
+          ? err.message
+          : "No pude exportar el diagnóstico.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleExportAnalytics() {
     setBusy(true);
     setStatus(null);
     try {
@@ -860,11 +889,11 @@ function AnalyticsExportSection() {
     <div className="flex flex-col gap-4">
       <div className="flex flex-col gap-1">
         <p className="text-sm font-medium text-foreground">
-          Behavior analytics (beta)
+          Diagnóstico (beta)
         </p>
         <p className="text-xs leading-relaxed text-muted-foreground">
-          Uso local: clics, sesiones y orden de features. Sin montos ni texto
-          del chat. Exporta un JSON para pasar por USB.
+          Incluye errores recientes y uso de la app. Sin montos ni chat. Pásalo
+          por WhatsApp/USB.
         </p>
       </div>
 
@@ -890,17 +919,33 @@ function AnalyticsExportSection() {
           type="button"
           size="sm"
           disabled={busy}
-          onClick={() => void handleExport()}
+          onClick={() => void handleExportDiagnostic()}
         >
-          {busy ? "Exportando…" : "Exportar analytics"}
+          {busy ? "Exportando…" : "Exportar diagnóstico"}
         </Button>
         <Button
           type="button"
           size="sm"
           variant="outline"
-          onClick={() => void openExportsFolder()}
+          onClick={() => void openDiagnosticsExportsFolder()}
         >
           Abrir carpeta
+        </Button>
+      </div>
+
+      <div className="flex flex-col gap-1 border-t border-border pt-4">
+        <p className="text-xs text-muted-foreground">
+          Solo uso (clics y sesiones), sin logs de error.
+        </p>
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          className="w-fit"
+          disabled={busy}
+          onClick={() => void handleExportAnalytics()}
+        >
+          Exportar analytics
         </Button>
       </div>
 
@@ -958,7 +1003,7 @@ function ConnectionForm({
       <div className="flex flex-col gap-2">
         <div className="flex flex-col gap-1.5">
           <Label htmlFor={`${id}-key`} className="text-xs">
-            API key
+            Clave del modelo (API key)
           </Label>
           <Input
             id={`${id}-key`}
@@ -971,6 +1016,9 @@ function ConnectionForm({
             }
             className="bg-card"
           />
+          <p className="text-[11px] text-muted-foreground">
+            Pégala tal cual la copiaste del proveedor. No la compartas.
+          </p>
         </div>
         {hasBaseUrl && (
           <div className="flex flex-col gap-1.5">

@@ -22,7 +22,8 @@ Cada vista tiene **un propósito**, un headline mental y una acción primaria.
 | Foto del dinero | **Situación + briefing**: entender ahora y saber qué mover primero |
 | Movimiento | Ver cómo entra y sale la plata en los extractos |
 | Plan de pagos | **Cuánto pago a cada deuda y cuándo quedo libre** (ataque + countdown) |
-| Obligaciones | Ver deudas y suscripciones; marcar al día este mes |
+| Calendario | **Ver el mes de pagos**: corte→pago, vencimientos y qué ya salió |
+| Obligaciones | Ver deudas y suscripciones; marcar al día este periodo (con fecha real) |
 | Ingresos | Registrar y editar lo que entra (salario, proyectos, rentas) |
 | Shell / Ajustes | Preferencias, conexiones, perfil, privacidad |
 | Agente | Obtener prioridad / plan / registrar con ayuda |
@@ -33,7 +34,7 @@ La Foto es una **composición con jerarquía**, no un dashboard: ancla numérica
 
 Evitar dashboards-de-marketing con 6 KPI cards iguales en el primer viewport: los bloques tienen ritmo desigual y cada uno acciona.
 
-**Shell:** rail de navegación a la izquierda (Foto · Movimiento · Metas · Plan); el agente se dockea a la derecha en desktop y **reflowea** el canvas — nunca lo tapa con overlay. En ventana estrecha el agente vuelve a Sheet. Import y Ajustes son acciones secundarias del rail, no destinos. El canvas de la Foto es **ancho** (`max-w-6xl`, composición en bloques); las vistas de lectura siguen estrechas (`max-w-2xl`).
+**Shell:** rail de navegación a la izquierda (Foto · Movimiento · Metas · Plan · Calendario); el agente se dockea a la derecha en desktop y **reflowea** el canvas — nunca lo tapa con overlay. En ventana estrecha el agente vuelve a Sheet. Import y Ajustes son acciones secundarias del rail, no destinos. El canvas de la Foto y el Calendario son **anchos** (`max-w-6xl`); las vistas de lectura siguen estrechas (`max-w-2xl`). Atajos: ⌘1–5 rail, ⌘6 Obligaciones, ⌘7 Ingresos.
 
 Ajustes (Sheet, `⌘,`): General (tema, idioma, versión) · Tú (perfil + carta al agente) · Conexiones · Integraciones · Feedback · Zona de peligro. Conexiones ya no es destino propio.
 

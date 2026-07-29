@@ -1,6 +1,6 @@
 # Agente maestro
 
-**Estado: CERRADA** · Spec estrella del producto. Skill: `.cursor/skills/maspeso-master-agent/`.
+**Estado: CERRADA** · Spec estrella del producto. Skill: `.cursor/skills/maspeso-master-agent/`. Doctrina financiera: [master-agent-knowledge](master-agent-knowledge.md).
 
 ## Tesis
 
@@ -35,16 +35,21 @@ El LLM no inventa saldos: solo opera vía tools sobre estado local.
 
 1. Captura mínima — una pregunta a la vez, con porqué.
 2. Asume y declara — valores razonables + "corrígeme".
-3. Prioriza — orden de ataque, no dump de datos.
-4. Explicable — toda recomendación tiene `rationale` en simple.
+3. Prioriza — orden de ataque + un número + una pregunta; no dump de datos.
+4. Explicable — toda recomendación tiene `rationale` distinto del `summary`.
 5. Multi-divisa — COP + original + tasa + fecha. Saldos de cuenta (`set_instrument_balance`) en la moneda nativa del instrumento; nunca el equivalente COP como `balanceMinor` MXN/USD.
 6. Límites — no asesoría tributaria/legal/inversión en valores; deriva a profesional.
+7. **Libre incompleto** — `getMoneyPicture.freeIncomplete` si hay deudas sin cuota: no citar `freeThisMonth` como holgura para vivir.
+8. **Plan ≠ pago** — definir cuota/plan (`update_debt` / `upsert_payment_plan`) ≠ registrar pago ya hecho (`add_debt_payment`).
+9. **Capturas / cuadros** — listar filas leídas y esperar confirmación antes de `proposeChange`. Signos Excel (`BASE`/`Disponible` negativos) = ingreso/holgura, no déficit. Sin importer de matrices (ADR 004).
+10. Confirmación de mutaciones solo vía chips Aplicar; "sí" en prosa no escribe al ledger.
 
 ## UX del chat
 
 - Hilo principal + chips de acción ("Registrar esta deuda", "Prioriza la tarjeta").
 - Indicador "pensando" discreto.
 - Empty state: "Cuéntame tu ingreso principal o pregunta: ¿me alcanza este mes?"
+- Varios cambios pendientes: etiquetados (Cambio 1…n); al agotar el tool-loop se preservan pendings/recomendaciones ya creados.
 
 ## Privacidad
 

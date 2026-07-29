@@ -84,9 +84,9 @@ flowchart TD
 |--|--|
 | **Objetivo** | Habilitar diagnóstico, preguntas libres, imports inteligentes |
 | **Datos** | Provider + API key en Conexiones — [ADR 002](../decisions/002-llm-openai-compatible.md) |
-| **UX** | Chat explica *por qué* (key local; ledger no sale a la nube). CTA inline **Abrir Conexiones** (deep link al Sheet). Tras guardar: chip **"Listo, probemos"** → ping LLM mínimo. |
-| **Skippable** | Sí, con consecuencia: *"Puedo armar la foto base sin IA; el diagnóstico y los extractos inteligentes quedan para cuando conectes."* |
-| **Gap vs hoy** | LLM solo en Settings; import modal muestra `needsSetup` |
+| **UX** | Chat explica *qué es* una API key + bloque `setup_guide` con links a crear key (xAI / Anthropic / OpenAI). CTA **Conectar ahora** abre Conexiones. Tras guardar: auto-avanza. |
+| **Skippable** | Sí, con consecuencia: *"Puedo armar tu foto base sin IA; el diagnóstico y los extractos inteligentes quedan para cuando conectes."* |
+| **Gap vs hoy** | — |
 
 ### Acto 3 — Foto base (3–5 min) — **parcialmente implementado**
 
@@ -96,10 +96,12 @@ FSM actual en `src/lib/onboarding.ts`:
 |------|---------|-----------|------|
 | Ingreso monto | `IncomeStream.amount` | **Sí** | — |
 | Frecuencia | `frequency` (chips) | **Sí** | — |
-| Deuda | 1 deuda: label + balance + min opcional | No | "No por ahora" |
+| Deuda | Hasta **3** deudas: label + balance + min opcional; si `credit_card`, `dueDay` opcional; luego "¿otra deuda o tarjeta?" | No | "No por ahora" / "No, seguimos" |
 | Arriendo | Subscription "Arriendo" | No | Skip / "No pago arriendo" |
 | Suscripciones | loop digital | No | "Ninguna" / skip |
 | Liquidez | `profile.cashOnHand` | No | "Saltar" |
+
+**Visual en chat:** tras ingreso / deuda / arriendo / suscripción, el FSM emite `meta.blocks` con `foto_build` (tabla + barra libre). En Acto 2 y correo (Acto 5) emite `setup_guide` (`llm_key` / `email_app_password`) con links a crear key o contraseña de aplicación.
 
 **Reglas:**
 

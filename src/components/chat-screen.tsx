@@ -30,6 +30,7 @@ import {
   X,
 } from "lucide-react";
 import { ChatMarkdown } from "@/components/chat-markdown";
+import { ChatBlocks } from "@/components/chat-blocks";
 import { ModelPicker } from "@/components/model-picker";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -141,9 +142,14 @@ function ThinkingMark() {
       aria-label="El agente está pensando"
       className="flex items-center px-0.5 py-1"
     >
-      <div className="flex size-6 origin-center animate-[thinking_1.4s_ease-in-out_infinite] items-center justify-center rounded-md bg-primary font-display text-[11px] font-semibold text-primary-foreground">
-        M
-      </div>
+      <img
+        src="/logo.svg"
+        alt=""
+        width={24}
+        height={24}
+        draggable={false}
+        className="size-6 origin-center animate-[thinking_1.4s_ease-in-out_infinite]"
+      />
     </div>
   );
 }
@@ -1629,15 +1635,20 @@ export function ChatScreen({
             return (
               <div key={m.id} className="flex flex-col gap-1.5">
                 {m.role === "assistant" ? (
-                  <div className="px-0.5 py-1 text-sm leading-relaxed text-foreground">
-                    <ChatMarkdown>{m.body}</ChatMarkdown>
-                    {isStreaming && streamStatus === "writing" && (
-                      <span
-                        aria-hidden
-                        className="ml-0.5 inline-block h-[1em] w-[2px] translate-y-[2px] animate-pulse bg-foreground/70"
-                      />
+                  <>
+                    <div className="px-0.5 py-1 text-sm leading-relaxed text-foreground">
+                      <ChatMarkdown>{m.body}</ChatMarkdown>
+                      {isStreaming && streamStatus === "writing" && (
+                        <span
+                          aria-hidden
+                          className="ml-0.5 inline-block h-[1em] w-[2px] translate-y-[2px] animate-pulse bg-foreground/70"
+                        />
+                      )}
+                    </div>
+                    {(m.meta?.blocks?.length ?? 0) > 0 && (
+                      <ChatBlocks blocks={m.meta!.blocks!} />
                     )}
-                  </div>
+                  </>
                 ) : editingId === m.id ? (
                   <div className="ml-auto w-full max-w-[85%] rounded-2xl border border-border bg-card p-2">
                     <Textarea

@@ -1,6 +1,10 @@
 import type { PendingChange } from "./agent/mutations";
 import { hasUsableLlm } from "./agent/models";
 import {
+  buildFotoChatBlock,
+  type ChatBlock,
+} from "./chat-blocks";
+import {
   archiveDebt,
   createDebt,
   createGoal,
@@ -28,6 +32,8 @@ export type ChatMessageMeta = {
   recommendationIds?: string[];
   /** Cambios propuestos por el LLM; requieren Aplicar. */
   pendingChanges?: PendingChange[];
+  /** Bloques visuales (guías, foto que se arma). */
+  blocks?: ChatBlock[];
   /** Documentos adjuntos al mensaje (sin base64; solo texto extraído). */
   attachments?: Array<{
     fileName: string;
@@ -286,8 +292,22 @@ export type StepResult = {
   graduate?: boolean;
 };
 
-function assistant(body: string): ChatMessage {
-  return { id: crypto.randomUUID(), role: "assistant", body };
+function assistant(body: string, meta?: ChatMessageMeta): ChatMessage {
+  return {
+    id: crypto.randomUUID(),
+    role: "assistant",
+    body,
+    ...(meta ? { meta } : {}),
+  };
+}
+
+async function replyWithFoto(
+  replies: ChatMessage[],
+  note: string,
+  highlight: string,
+): Promise<ChatMessage[]> {
+  const block = await buildFotoChatBlock(highlight);
+  return [...replies, assistant(note, { blocks: [block] })];
 }
 
 function user(body: string): ChatMessage {
@@ -407,7 +427,10 @@ export async function advanceOnboarding(
           replies: [
             ...replies,
             assistant(
-              "Te abrí Conexiones — elige un proveedor, guarda tu key y vuelve.",
+              "Te abrí Conexiones. Elige un proveedor, pega la clave (API key) y guarda — luego vuelve aquí.",
+              {
+                blocks: [{ type: "setup_guide", guide: "llm_key" }],
+              },
             ),
           ],
           refreshed: false,
@@ -512,12 +535,11 @@ export async function advanceOnboarding(
           chips: yesNo("Sí, tengo", "No por ahora"),
           placeholder: "",
         },
-        replies: [
-          ...replies,
-          assistant(
-            `Listo: ingreso ${formatMoney(state.draft.incomeAmountMinor!)} por ${freqLabel} — míralo ya en tu foto. ¿Tienes alguna deuda grande (tarjeta, ICETEX, préstamo)?`,
-          ),
-        ],
+        replies: await replyWithFoto(
+          replies,
+          `Listo: ingreso ${formatMoney(state.draft.incomeAmountMinor!)} por ${freqLabel}. ¿Tienes alguna deuda grande (tarjeta, ICETEX, préstamo)?`,
+          "Ingreso",
+        ),
         refreshed: true,
       };
     }
@@ -612,6 +634,11 @@ export async function advanceOnboarding(
         debtKind: undefined,
         parseAttempts: undefined,
       };
+      const withFoto = await replyWithFoto(
+        replies,
+        note,
+        debt.label,
+      );
       // Solo el onboarding inicial sigue el loop; menú vuelve al menú.
       if (state.draft.source === "onboarding") {
         if (debt.kind === "credit_card") {
@@ -624,8 +651,7 @@ export async function advanceOnboarding(
               placeholder: "Día del mes, ej. 10",
             },
             replies: [
-              ...replies,
-              assistant(note),
+              ...withFoto,
               assistant(
                 "¿Qué día del mes vence el pago de esa tarjeta? (1–31)",
               ),
@@ -635,13 +661,13 @@ export async function advanceOnboarding(
         }
         return afterDebtSaved(
           { ...state, draft: nextDraft },
-          [...replies, assistant(note)],
+          withFoto,
         );
       }
       const menu = menuState(note);
       return {
         state: menu.state,
-        replies: [...replies, ...menu.messages],
+        replies: [...withFoto, ...menu.messages],
         refreshed: true,
       };
     }
@@ -730,12 +756,11 @@ export async function advanceOnboarding(
         cycle: "monthly",
       });
       return goSubAsk(
-        [
-          ...replies,
-          assistant(
-            `Arriendo ${formatMoney(amount)}/mes sumado a tus fijos.`,
-          ),
-        ],
+        await replyWithFoto(
+          replies,
+          `Arriendo ${formatMoney(amount)}/mes sumado a tus fijos.`,
+          "Arriendo",
+        ),
         true,
       );
     }
@@ -779,13 +804,13 @@ export async function advanceOnboarding(
         currency: "COP",
         cycle: "monthly",
       });
+      const subNote = `${state.draft.subLabel}: ${formatMoney(amount)}/mes.`;
       if (state.draft.source !== "onboarding") {
-        const menu = menuState(
-          `${state.draft.subLabel}: ${formatMoney(amount)}/mes.`,
-        );
+        const withFoto = await replyWithFoto(replies, subNote, state.draft.subLabel!);
+        const menu = menuState(subNote);
         return {
           state: menu.state,
-          replies: [...replies, ...menu.messages],
+          replies: [...withFoto, ...menu.messages],
           refreshed: true,
         };
       }
@@ -803,10 +828,11 @@ export async function advanceOnboarding(
           placeholder: "",
         },
         replies: [
-          ...replies,
-          assistant(
-            `${state.draft.subLabel}: ${formatMoney(amount)}/mes. ¿Otra suscripción?`,
-          ),
+          ...(await replyWithFoto(
+            replies,
+            `${subNote} ¿Otra suscripción?`,
+            state.draft.subLabel!,
+          )),
         ],
         refreshed: true,
       };
@@ -971,7 +997,16 @@ export async function advanceOnboarding(
           replies: [
             ...replies,
             assistant(
-              "Te abrí Integraciones. Tu correo no sale de esta máquina: solo leemos la carpeta que tú filtras.",
+              "Te abrí Integraciones. Tu correo no sale de esta máquina: solo leemos la carpeta que tú filtras. Usa una contraseña de aplicación (abajo te dejo el paso a paso).",
+              {
+                blocks: [
+                  {
+                    type: "setup_guide",
+                    guide: "email_app_password",
+                    mailProvider: "auto",
+                  },
+                ],
+              },
             ),
           ],
           refreshed: false,
@@ -1957,7 +1992,8 @@ function goLlmAsk(
     replies: [
       ...replies,
       assistant(
-        "Ahora mi cerebro: conecto un modelo de IA para darte diagnóstico y responder lo que quieras. La key queda en esta máquina y tus datos no se suben a ningún lado.",
+        "Ahora mi cerebro: conecto un modelo de IA para diagnosticar y responderte. Necesito una API key del proveedor — es una clave que ellos te dan; queda solo en esta máquina.",
+        { blocks: [{ type: "setup_guide", guide: "llm_key" }] },
       ),
     ],
     refreshed: false,

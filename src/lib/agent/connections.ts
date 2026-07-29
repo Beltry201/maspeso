@@ -1,12 +1,11 @@
-/** Credenciales locales para LLMs e integraciones futuras (Gmail, etc.). */
+/** Credenciales locales para LLMs e integraciones (Tavily, etc.). */
 
 export type ConnectionId =
   | "xai"
   | "anthropic"
   | "openai"
   | "custom_openai"
-  | "tavily"
-  | "gmail";
+  | "tavily";
 
 export type ConnectionKind = "llm" | "integration";
 
@@ -19,8 +18,6 @@ export type ConnectionDef = {
   keyHint: string;
   /** Solo LLM OpenAI-compatible custom */
   hasBaseUrl?: boolean;
-  /** Integración aún no cableada */
-  comingSoon?: boolean;
 };
 
 export type ConnectionSecrets = {
@@ -67,14 +64,6 @@ export const CONNECTION_DEFS: ConnectionDef[] = [
     description:
       "Deja que el agente busque en internet bajo demanda. Key gratis en tavily.com.",
     keyHint: "tvly-…",
-  },
-  {
-    id: "gmail",
-    kind: "integration",
-    label: "Gmail",
-    description: "Lectura de recibos y avisos (futuro).",
-    keyHint: "OAuth — aún no disponible",
-    comingSoon: true,
   },
 ];
 

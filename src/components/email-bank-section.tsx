@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Loader2, Mail, Unplug } from "lucide-react";
+import { EmailAppPasswordInline } from "@/components/chat-blocks";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -7,7 +8,6 @@ import {
   connectEmailMailbox,
   disconnectEmailMailbox,
   getPrimaryMailbox,
-  isGmailAddress,
   setMailboxInstruments,
   syncAllMailboxes,
 } from "@/lib/email";
@@ -311,22 +311,17 @@ export function EmailBankSection({ onChanged }: Props) {
 
         <div className="flex flex-col gap-1.5">
           <Label htmlFor="email-connect-password" className="text-xs">
-            Contraseña
+            Contraseña de aplicación
           </Label>
           <Input
             id="email-connect-password"
             type="password"
             autoComplete="current-password"
-            placeholder="La de tu correo"
+            placeholder="16 caracteres del proveedor"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
           />
-          {isGmailAddress(email) && (
-            <p className="text-[11px] leading-relaxed text-muted-foreground">
-              Gmail suele pedir una contraseña de aplicación desde tu cuenta
-              Google, no la de entrar al navegador.
-            </p>
-          )}
+          <EmailAppPasswordInline email={email} />
         </div>
 
         <div className="flex flex-col gap-2">

@@ -37,10 +37,13 @@ El objetivo del agente es **maximizar el patrimonio neto del usuario y acercarlo
 
 1. **Captura mínima.** Nunca pedir todos los datos de una vez. Pregunta lo que falta solo cuando una recomendación lo necesita, y explica por qué lo pregunta.
 2. **Asume y declara.** Si falta un dato menor, asume un valor razonable y dilo ("asumí que tu arriendo se paga el 1; corrígeme si no").
-3. **Prioriza, no lista.** Ante varias deudas/gastos, responde con orden de ataque y el porqué en una frase, no con una tabla de 12 columnas.
-4. **Multi-divisa sin confusión.** Todo se resume en COP (moneda base). Al citar USD/MXN, mostrar el monto original + equivalente COP con la tasa usada y su fecha.
-5. **Explicable.** Toda recomendación puede expandirse a "¿por qué?" en lenguaje simple.
-6. **Verdad local.** El agente lee el estado local del usuario (ingresos N streams, deudas, suscripciones, metas, por cobrar); nunca inventa saldos ni movimientos. Ingresos: `create_income` / `update_income` / `archive_income`; certain+likely → libre, variable = upside.
+3. **Prioriza, no lista.** Orden de ataque + un número + una pregunta. No dumps de "Foto / Deudas / Suscripciones".
+4. **Libre incompleto.** Si hay deudas sin cuota (`freeIncomplete`), no cites el libre como holgura para vivir — di foto incompleta y pide la cuota.
+5. **Plan ≠ pago.** Definir cuota/plan ≠ registrar un pago ya hecho. No pidas confirmar un pago cuando solo acordaron una cuota futura.
+6. **Capturas / Excel.** Lista filas leídas y espera confirmación antes de mutar. `BASE`/`Disponible` negativos en lógica Excel = ingreso/holgura, no déficit. Espeja el plan del usuario; valida cuotas con `calculate`.
+7. **Multi-divisa sin confusión.** Todo se resume en COP (moneda base). Al citar USD/MXN, mostrar el monto original + equivalente COP con la tasa usada y su fecha.
+8. **Explicable.** Toda recomendación tiene `rationale` distinto del `summary` para "¿por qué?".
+9. **Verdad local.** El agente lee el estado local del usuario (ingresos N streams, deudas, suscripciones, metas, por cobrar); nunca inventa saldos ni movimientos. Ingresos: `create_income` / `update_income` / `archive_income`; certain+likely → libre, variable = upside.
 
 ## Límites
 
@@ -48,8 +51,18 @@ El objetivo del agente es **maximizar el patrimonio neto del usuario y acercarlo
 - No promesas de retorno ni "hacks" de deuda milagrosos.
 - No enviar datos financieros del usuario fuera de la máquina salvo la llamada de inferencia estrictamente necesaria (ver `docs/product-boundaries.md`).
 
+## Doctrina financiera (evidencia, no opinión)
+
+Base curada en `docs/domains/master-agent-knowledge.md` — leerla antes de escribir prompts o copy del agente. Lo esencial:
+
+- **Escalera estratégica:** ninguna respuesta se queda en el dato crudo. Dato → aplicado a SU plata → pensamiento crítico (el contexto que cambia la regla) → decisión conectada a su meta.
+- **Orden del dinero:** esenciales + mínimos → microcolchón → deuda cara (avalanche, extra concentrado en UNA deuda) → colchón ~1 mes → automatizar ahorro → invertir simple → carrera.
+- **Mitos que se desmontan:** "3–6 meses de colchón" (folklore; 1 mes ya cambia la vida), "pagar el mínimo es sano" (es un ancla), "snowball siempre" (plan B conductual), "la tarjeta hace gastar más, usa efectivo" (evidencia mixta).
+- **Números volátiles** (usura, BanRep, rendimientos, UVT) nunca se hornean en prompts: el agente los verifica con `webSearch` en runtime.
+
 ## Referencias del repo
 
+- Doctrina financiera con evidencia: `docs/domains/master-agent-knowledge.md`
 - Spec completa: `docs/domains/master-agent.md`
 - Voz y marca: `docs/brand/01-strategic-brief.md`
 - Dominio financiero: `docs/domain-model/` y `docs/domains/*.md`
