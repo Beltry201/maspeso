@@ -8,6 +8,7 @@ import {
   type SettingsSection,
 } from "@/components/settings-panel";
 import { FotoView } from "@/components/foto-view";
+import { LandingView } from "@/components/landing-view";
 import { ImportModal } from "@/components/import-modal";
 import { ManualEntryModal } from "@/components/manual-entry-modal";
 import { IngresosView } from "@/components/ingresos-view";
@@ -95,6 +96,7 @@ type LoadState =
   | { status: "error"; message: string; kind?: "browser" | "db" };
 
 const VIEW_TITLES: Record<AppView, string> = {
+  landing: "Inicio",
   foto: "Maspeso",
   movimiento: "Movimiento",
   metas: "Metas",
@@ -109,9 +111,9 @@ type CanvasView = Exclude<AppView, "chat">;
 
 export default function App() {
   const [state, setState] = useState<LoadState>({ status: "loading" });
-  const [view, setView] = useState<AppView>("foto");
+  const [view, setView] = useState<AppView>("landing");
   /** Última vista de canvas — para volver desde el chat y sus chips. */
-  const [canvasView, setCanvasView] = useState<CanvasView>("foto");
+  const [canvasView, setCanvasView] = useState<CanvasView>("landing");
   const [agentSeed, setAgentSeed] = useState<string | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   const [manualEntryOpen, setManualEntryOpen] = useState(false);
@@ -237,7 +239,7 @@ export default function App() {
         if (cancelled) return;
         await startAnalyticsLifecycle();
         startClickCapture();
-        void track("nav.view", { view: "foto", source: "boot" });
+        void track("nav.view", { view: "landing", source: "boot" });
       })
       .catch((err: unknown) => {
         if (cancelled) return;
@@ -389,7 +391,12 @@ export default function App() {
 
   return (
     <AppShell
-      wide={view === "foto" || view === "movimiento" || view === "calendario"}
+      wide={
+        view === "landing" ||
+        view === "foto" ||
+        view === "movimiento" ||
+        view === "calendario"
+      }
       full={view === "chat"}
       rail={
         <AppRail
@@ -400,7 +407,7 @@ export default function App() {
         />
       }
     >
-      {view !== "chat" && (
+      {view !== "chat" && view !== "landing" && (
         <header className="mb-12 flex items-start justify-between gap-4">
           <p className="font-display text-2xl font-semibold tracking-tight text-foreground">
             {VIEW_TITLES[view]}
@@ -417,6 +424,19 @@ export default function App() {
             />
           )}
         </header>
+      )}
+      {view === "landing" && state.status === "ready" && picture && (
+        <div className="mb-6 flex justify-end">
+          <BaseCurrencySelect
+            value={picture.baseCurrency}
+            onChange={(currency) => {
+              void (async () => {
+                await updateBaseCurrency(currency);
+                await refresh();
+              })().catch(() => undefined);
+            }}
+          />
+        </div>
       )}
 
       {state.status === "loading" && <MoneyPictureSkeleton />}
@@ -438,6 +458,16 @@ export default function App() {
               connectionsEpoch={connectionsEpoch}
               seed={agentSeed}
               onSeedConsumed={() => setAgentSeed(null)}
+            />
+          )}
+          {view === "landing" && (
+            <LandingView
+              picture={picture}
+              cashflow={cashflow}
+              onSeed={openAgentWith}
+              onImport={openImport}
+              onGoToGoals={() => navigate("metas")}
+              onGoToObligaciones={() => navigate("obligaciones")}
             />
           )}
           {view === "foto" && (

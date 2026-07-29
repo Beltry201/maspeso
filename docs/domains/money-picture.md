@@ -1,10 +1,10 @@
 # Money picture — foto del dinero
 
-**Estado: CERRADA** · Pantalla primaria del producto. Job: **situación + briefing** — entender ahora y saber qué mover primero.
+**Estado: CERRADA** · Vista completa de la situación financiera (rail · Foto · ⌘1). El **home de entrada** es la Landing conversacional; la Foto sigue siendo dónde se entiende el cuadro completo. Job: **situación + briefing** — entender ahora y saber qué mover primero.
 
 ## Tesis
 
-El usuario abre la app y en **una mirada** entiende: ¿me alcanza?, ¿cuánto tengo libre?, ¿qué viene, en qué orden se paga y qué dice el agente? Sin dashboard de 12 KPIs iguales: composición con jerarquía (ancla numérica + firma del agente + bloques de apoyo).
+En la Foto, en **una mirada** el usuario entiende: ¿me alcanza?, ¿cuánto tengo libre?, ¿qué viene, en qué orden se paga y qué dice el agente? Sin dashboard de 12 KPIs iguales: composición con jerarquía (ancla numérica + firma del agente + bloques de apoyo). La Landing resume pagar / aportar / insight / tendencia y manda al Chat; no sustituye esta composición.
 
 ## Modelo mental
 

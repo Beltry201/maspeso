@@ -19,6 +19,7 @@ Cada vista tiene **un propósito**, un headline mental y una acción primaria.
 
 | Pantalla | Job |
 |----------|-----|
+| Landing (Inicio) | **Hablar + contexto mínimo**: composer al agente; qué pagar, qué aportar, briefing y tendencia |
 | Foto del dinero | **Situación + briefing**: entender ahora y saber qué mover primero |
 | Movimiento | Ver cómo entra y sale la plata en los extractos |
 | Plan de pagos | **Cuánto pago a cada deuda y cuándo quedo libre** (ataque + countdown) |
@@ -30,11 +31,13 @@ Cada vista tiene **un propósito**, un headline mental y una acción primaria.
 | Metas | Trabajar las metas a fondo (aportar, ajustar plan) |
 | Edición puntual | Corregir un hecho que el agente pidió |
 
+La Landing es el **home** al abrir la app: saludo + composer (envía al Chat completo) + bloques de valor (pagar, aportar a metas, firma del agente, tendencia neta). Sin hero de “libre”, runway, liquidez ni calendario anual — eso vive en la Foto.
+
 La Foto es una **composición con jerarquía**, no un dashboard: ancla numérica (libre) + briefing del agente (firma) + bloques de apoyo (lo que entra, liquidez, orden de pago, visuales, todas las metas, acciones rápidas). "Lo que entra este mes" lista streams del plan y enlaza a Ingresos; "Para pagar este mes" lista solo las **pendientes** del mes en orden de ataque y enlaza a Obligaciones; la línea “a este ritmo” enlaza a Plan; las metas se listan todas pero el trabajo profundo sigue en Metas.
 
 Evitar dashboards-de-marketing con 6 KPI cards iguales en el primer viewport: los bloques tienen ritmo desigual y cada uno acciona.
 
-**Shell:** rail de navegación a la izquierda (Foto · Movimiento · Metas · Plan · Calendario); el agente se dockea a la derecha en desktop y **reflowea** el canvas — nunca lo tapa con overlay. En ventana estrecha el agente vuelve a Sheet. Import y Ajustes son acciones secundarias del rail, no destinos. El canvas de la Foto y el Calendario son **anchos** (`max-w-6xl`); las vistas de lectura siguen estrechas (`max-w-2xl`). Atajos: ⌘1–5 rail, ⌘6 Obligaciones, ⌘7 Ingresos.
+**Shell:** rail de navegación a la izquierda (logo → Landing · Foto · Movimiento · Metas · Plan · Calendario); el agente se dockea a la derecha en desktop y **reflowea** el canvas — nunca lo tapa con overlay. En ventana estrecha el agente vuelve a Sheet. Import y Ajustes son acciones secundarias del rail, no destinos. El canvas de Landing, Foto y Calendario son **anchos** (`max-w-6xl`); las vistas de lectura siguen estrechas (`max-w-2xl`). Atajos: ⌘1–5 rail (Foto…Calendario), ⌘6 Obligaciones, ⌘7 Ingresos; logo / Inicio sin atajo numérico.
 
 Ajustes (Sheet, `⌘,`): General (tema, idioma, versión) · Tú (perfil + carta al agente) · Conexiones · Integraciones · Feedback · Zona de peligro. Conexiones ya no es destino propio.
 
@@ -54,6 +57,7 @@ Ajustes (Sheet, `⌘,`): General (tema, idioma, versión) · Tú (perfil + carta
 
 | Superficie | Tono |
 |------------|------|
+| Landing | Calmado, composer como ancla; insights debajo sin competir |
 | Foto del dinero | Sereno, números grandes, poco texto |
 | Plan de pagos | Esperanza calmada; countdown + asignación clara |
 | Chat agente | Humano, Sage+Caregiver (brief) |

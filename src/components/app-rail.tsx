@@ -15,6 +15,7 @@ import { formatShortcut } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
 
 export type AppView =
+  | "landing"
   | "foto"
   | "movimiento"
   | "metas"
@@ -61,15 +62,23 @@ export function AppRail({
       aria-label="Navegación principal"
       className="relative z-10 flex w-14 shrink-0 flex-col items-center gap-1 border-r border-border bg-background/60 py-4"
     >
-      <img
-        src="/logo.svg"
-        alt=""
-        title="Maspeso"
-        width={32}
-        height={32}
-        className="mb-3 size-8"
-        draggable={false}
-      />
+      <div className="mb-3">
+        <RailButton
+          label="Inicio"
+          active={active === "landing"}
+          analyticsId="rail.landing"
+          onClick={() => onNavigate("landing")}
+        >
+          <img
+            src="/logo.svg"
+            alt=""
+            width={32}
+            height={32}
+            className="size-8"
+            draggable={false}
+          />
+        </RailButton>
+      </div>
 
       {NAV_ITEMS.map(({ view, label, icon: Icon, shortcut }) => (
         <RailButton
