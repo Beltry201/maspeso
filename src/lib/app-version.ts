@@ -10,5 +10,5 @@ export async function getAppVersion(): Promise<string> {
       /* fall through */
     }
   }
-  return "0.2.0";
+  return "0.2.1";
 }
