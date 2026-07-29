@@ -21,12 +21,13 @@ Para probar Maspeso con un círculo pequeño de amigos necesitamos saber **cómo
 
 ## Consecuencias
 
-- Panel Conexiones → pestaña Feedback: exportar JSON + abrir carpeta + copiar install ID.
-- Recolección de feedback: USB / copia de archivos, no sync.
+- Panel Conexiones → pestaña Feedback: **Exportar diagnóstico** (logs de error + analytics de uso en un JSON) + abrir carpeta + copiar install ID. También export solo de analytics.
+- Recolección de feedback: USB / WhatsApp / copia de archivos, no sync.
 - Si el producto pasa a producción abierta, reabrir este ADR (opt-in, retención, o apagar).
 
 ## No decide
 
 - Dashboard de análisis in-app.
-- Crash reporting.
+- Crash reporting remoto.
 - Sync remoto.
+- Captura de panics Rust nativos a archivo.

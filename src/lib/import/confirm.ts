@@ -1,4 +1,5 @@
 import { getDb } from "../db";
+import { errorMessage, logError } from "../diagnostics";
 import { newId } from "../ids";
 import { createSubscription, listActiveSubscriptions } from "../ledger";
 import type {
@@ -195,6 +196,10 @@ export async function confirmMany(input: {
       entriesSaved += res.entriesSaved;
       subscriptionsCreated += res.subscriptionsCreated;
     } catch (err) {
+      logError("import", errorMessage(err), {
+        kind: "confirm",
+        sourceName: item.sourceName,
+      });
       failures.push({
         sourceName: item.sourceName,
         error: err instanceof Error ? err.message : String(err),

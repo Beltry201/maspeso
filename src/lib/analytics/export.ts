@@ -1,4 +1,5 @@
 import { BaseDirectory, writeTextFile } from "@tauri-apps/plugin-fs";
+import { getAppVersion } from "@/lib/app-version";
 import {
   ensureExportsDir,
   EXPORTS_REL_DIR,
@@ -68,7 +69,10 @@ function isFeatureEvent(name: string): boolean {
 }
 
 export async function buildAnalyticsExport(): Promise<AnalyticsExport> {
-  const installId = await ensureInstallId();
+  const [installId, appVersion] = await Promise.all([
+    ensureInstallId(),
+    getAppVersion(),
+  ]);
   const sessions = await listAllSessions();
   const events = await listEventsForSessions(sessions.map((s) => s.id));
 
@@ -112,7 +116,7 @@ export async function buildAnalyticsExport(): Promise<AnalyticsExport> {
     schemaVersion: 1,
     installId,
     exportedAt: new Date().toISOString(),
-    appVersion: "0.1.0",
+    appVersion,
     timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     summary: {
       sessions: exportSessions.length,

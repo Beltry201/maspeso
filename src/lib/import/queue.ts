@@ -1,4 +1,5 @@
 import { newId } from "../ids";
+import { errorMessage, logError } from "../diagnostics";
 import type { Currency, ImportBrief, ImportSourceKind } from "../types";
 import {
   confirmedMonthsFor,
@@ -115,6 +116,10 @@ export async function runImportQueue(input: {
         error: null,
       });
     } catch (err) {
+      logError("import", errorMessage(err), {
+        kind: "analyze",
+        fileName: job.fileName,
+      });
       update({
         status: "error",
         error:

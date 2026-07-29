@@ -13,6 +13,7 @@ import {
   renameConversation,
   updateMessageMeta as dbUpdateMessageMeta,
 } from "../conversation";
+import { errorMessage, logError } from "../diagnostics";
 import type { ChatMessage } from "../onboarding";
 import type { AgentAttachment } from "./attachments";
 import { runAgentTurn } from "./run-turn";
@@ -238,6 +239,7 @@ export async function sendTurn(
     }
     await appendMessages(conversationId, replies);
   } catch (err) {
+    logError("agent", errorMessage(err), { kind: "model_turn" });
     const streamingId = sessions.get(conversationId)?.streamingId;
     const fail: ChatMessage = {
       id: streamingId ?? crypto.randomUUID(),
