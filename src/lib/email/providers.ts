@@ -46,14 +46,14 @@ export function detectImapConfig(email: string): ImapProviderConfig {
 export function formatEmailConnectError(err: unknown): string {
   const raw = err instanceof Error ? err.message : String(err);
   if (raw.includes("Application-specific password required")) {
-    return "Gmail pide una contraseña de aplicación (no la de entrar a Google). Créala en myaccount.google.com → Seguridad → Contraseñas de aplicaciones.";
+    return "Gmail pide una contraseña de aplicación (no la de entrar a Google). Créala en https://myaccount.google.com/apppasswords y pégala aquí.";
   }
   if (
     raw.toLowerCase().includes("invalid credentials") ||
     raw.toLowerCase().includes("authentication failed") ||
     raw.toLowerCase().includes("[auth]")
   ) {
-    return "Correo o contraseña incorrectos. Si es Gmail, usa una contraseña de aplicación.";
+    return "Correo o contraseña incorrectos. Usa una contraseña de aplicación: Gmail → myaccount.google.com/apppasswords · Outlook → account.microsoft.com/security · iCloud → appleid.apple.com.";
   }
   if (
     raw.toLowerCase().includes("connection refused") ||

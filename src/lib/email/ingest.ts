@@ -193,7 +193,9 @@ export async function ingestEmailMessage(input: {
       ? "Nequi"
       : movement.parserKey?.includes("bancolombia")
         ? "Bancolombia"
-        : undefined;
+        : movement.parserKey?.includes("ontop")
+          ? "Ontop"
+          : undefined;
     await upsertInterceptPendingAlert({
       proposalId,
       label: movement.label,

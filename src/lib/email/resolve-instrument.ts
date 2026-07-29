@@ -93,6 +93,20 @@ export async function resolveInstrumentForAlert(
     return pickOne(matches, "debit");
   }
 
+  if (
+    parser.startsWith("ontop") ||
+    hay.includes("getontop") ||
+    hay.includes("ontop")
+  ) {
+    return pickOne(
+      linked.filter((l) => {
+        const inst = normalizeInst(l.institution);
+        return inst.includes("ontop") || inst.includes("on top");
+      }),
+      "debit",
+    );
+  }
+
   if (parser.includes("daviplata") || hay.includes("daviplata")) {
     return pickOne(
       linked.filter((l) => normalizeInst(l.institution).includes("daviplata")),

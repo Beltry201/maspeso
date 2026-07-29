@@ -27,7 +27,12 @@ export function extractMovementWhen(
     }
   }
 
-  const timeInBody = text.match(/a\s+las\s+(\d{1,2}):(\d{2})(?::(\d{2}))?/i);
+  const timeInBody =
+    text.match(/a\s+las\s+(\d{1,2}):(\d{2})(?::(\d{2}))?/i) ??
+    // Ontop: "25/07/26 10:52" o "Transaction date 25/07/26 10:52"
+    text.match(
+      /\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4}\s+(\d{1,2}):(\d{2})(?::(\d{2}))?/,
+    );
   if (timeInBody) {
     const hh = String(Number(timeInBody[1])).padStart(2, "0");
     const mm = String(Number(timeInBody[2])).padStart(2, "0");

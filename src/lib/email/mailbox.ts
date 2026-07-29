@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { isTauri } from "@tauri-apps/api/core";
+import { errorMessage, logError } from "../diagnostics";
 import { getDb } from "../db";
 import { newId } from "../ids";
 import type { EmailMailbox } from "../types";
@@ -110,6 +111,7 @@ export async function connectEmailMailbox(input: {
       folder: imap.folderPath,
     });
   } catch (err) {
+    logError("email", formatEmailConnectError(err), { kind: "connect" });
     throw new Error(formatEmailConnectError(err));
   }
 
@@ -201,14 +203,20 @@ export async function syncEmailMailbox(
     return { scanned: 0, proposals: 0, ignored: 0 };
   }
 
-  const result = await invoke<ImapSyncResult>("email_sync_imap", {
-    mailboxId,
-    imapHost: mailbox.imap_host,
-    imapPort: mailbox.imap_port,
-    imapUser: mailbox.imap_user,
-    folder: mailbox.folder_path,
-    lastUid: mailbox.last_uid,
-  });
+  let result: ImapSyncResult;
+  try {
+    result = await invoke<ImapSyncResult>("email_sync_imap", {
+      mailboxId,
+      imapHost: mailbox.imap_host,
+      imapPort: mailbox.imap_port,
+      imapUser: mailbox.imap_user,
+      folder: mailbox.folder_path,
+      lastUid: mailbox.last_uid,
+    });
+  } catch (err) {
+    logError("rust", errorMessage(err), { kind: "email_sync_imap" });
+    throw err;
+  }
 
   let proposals = 0;
   let ignored = 0;
@@ -257,12 +265,101 @@ export async function syncAllMailboxes(): Promise<SyncAllResult> {
 
 export type RefreshInterceptResult = SyncAllResult & { reparsed: number };
 
-/** Sync IMAP + re-parsea pendientes (corrige montos con parser nuevo). */
+/**
+ * Re-descarga correos ignored cuyo cuerpo quedó como HTML crudo truncado
+ * (Ontop y similares) y vuelve a parsearlos.
+ */
+async function reingestBrokenIgnoredEmails(): Promise<SyncAllResult> {
+  if (!isTauri()) {
+    return { scanned: 0, proposals: 0, ignored: 0 };
+  }
+
+  const db = await getDb();
+  const rows = await db.select<
+    {
+      id: string;
+      uid: number;
+      mailbox_id: string;
+    }[]
+  >(
+    `SELECT id, uid, mailbox_id FROM email_message
+     WHERE parse_status = 'ignored'
+       AND uid IS NOT NULL
+       AND (
+         lower(from_address) LIKE '%getontop%'
+         OR lower(from_address) LIKE '%ontop%'
+         OR lower(body_text) LIKE '%<!doctype html%'
+         OR (lower(body_text) LIKE '%<html%' AND length(body_text) >= 7000)
+       )`,
+  );
+  if (rows.length === 0) {
+    return { scanned: 0, proposals: 0, ignored: 0 };
+  }
+
+  const byMailbox = new Map<string, { ids: string[]; uids: number[] }>();
+  for (const row of rows) {
+    const bucket = byMailbox.get(row.mailbox_id) ?? { ids: [], uids: [] };
+    bucket.ids.push(row.id);
+    bucket.uids.push(row.uid);
+    byMailbox.set(row.mailbox_id, bucket);
+  }
+
+  let total: SyncAllResult = { scanned: 0, proposals: 0, ignored: 0 };
+
+  for (const [mailboxId, { ids, uids }] of byMailbox) {
+    const mailboxes = await db.select<MailboxRow[]>(
+      "SELECT * FROM email_mailbox WHERE id = $1 AND enabled = 1",
+      [mailboxId],
+    );
+    const mailbox = mailboxes[0];
+    if (!mailbox?.imap_host || !mailbox.imap_user) continue;
+
+    const placeholders = ids.map((_, i) => `$${i + 1}`).join(",");
+    await db.execute(
+      `DELETE FROM email_message WHERE id IN (${placeholders})`,
+      ids,
+    );
+
+    const result = await invoke<ImapSyncResult>("email_fetch_uids", {
+      mailboxId,
+      imapHost: mailbox.imap_host,
+      imapPort: mailbox.imap_port,
+      imapUser: mailbox.imap_user,
+      folder: mailbox.folder_path,
+      uids,
+    });
+
+    for (const msg of result.messages) {
+      const ingested = await ingestEmailMessage({
+        mailboxId,
+        uid: msg.uid,
+        messageId: msg.message_id,
+        from: msg.from,
+        subject: msg.subject,
+        receivedAt: msg.received_at,
+        bodyText: msg.body_text,
+      });
+      total.scanned += 1;
+      if (ingested.status === "parsed") total.proposals += 1;
+      if (ingested.status === "ignored") total.ignored += 1;
+    }
+  }
+
+  return total;
+}
+
+/** Sync IMAP + re-parsea pendientes + reintenta ignored rotos (HTML truncado). */
 export async function refreshInterceptInbox(): Promise<RefreshInterceptResult> {
+  const reingest = await reingestBrokenIgnoredEmails();
   const sync = await syncAllMailboxes();
   const { reparsePendingProposals } = await import("./proposals");
   const { updated } = await reparsePendingProposals();
-  return { ...sync, reparsed: updated };
+  return {
+    scanned: sync.scanned + reingest.scanned,
+    proposals: sync.proposals + reingest.proposals,
+    ignored: sync.ignored + reingest.ignored,
+    reparsed: updated,
+  };
 }
 
 export async function hasEmailConnected(): Promise<boolean> {

@@ -5,7 +5,8 @@ mod email_imap;
 
 use alerts_notify::alerts_send_os_notification;
 use email_imap::{
-    email_delete_secret, email_has_secret, email_store_secret, email_sync_imap, email_test_imap,
+    email_delete_secret, email_fetch_uids, email_has_secret, email_store_secret, email_sync_imap,
+    email_test_imap,
 };
 
 const DB_URL: &str = "sqlite:maspeso.db";
@@ -172,6 +173,7 @@ pub fn run() {
             email_has_secret,
             email_test_imap,
             email_sync_imap,
+            email_fetch_uids,
             alerts_send_os_notification,
         ])
         .run(tauri::generate_context!())

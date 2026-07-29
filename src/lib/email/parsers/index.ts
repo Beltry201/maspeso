@@ -1,8 +1,9 @@
 import { bancolombiaParser } from "./bancolombia";
 import { nequiParser } from "./nequi";
+import { ontopParser } from "./ontop";
 import type { EmailParser, EmailParserContext, ParsedMovement } from "./types";
 
-const PARSERS: EmailParser[] = [bancolombiaParser, nequiParser];
+const PARSERS: EmailParser[] = [ontopParser, nequiParser, bancolombiaParser];
 
 export function parseBankEmail(
   ctx: EmailParserContext,
@@ -15,5 +16,5 @@ export function parseBankEmail(
   return null;
 }
 
-export { bancolombiaParser, nequiParser };
+export { bancolombiaParser, nequiParser, ontopParser };
 export type { EmailParserContext, ParsedMovement } from "./types";

@@ -1,6 +1,6 @@
 # Interceptor de movimientos por email
 
-**Estado: EN CURSO** (IMAP automático + parsers Bancolombia/Nequi)
+**Estado: EN CURSO** (IMAP automático + parsers Bancolombia/Nequi/Ontop)
 
 ## Tesis
 
@@ -144,6 +144,18 @@ Moneda: COP salvo mención USD explícita. Fecha: cuerpo o `received_at` en Bogo
 | Compra QR | "Pagaste", "Compra" | `out` |
 
 Nequi suele traer monto en formato `$ 12.345,67` — reutilizar `parse-amount` existente.
+
+### Ontop (piloto 3)
+
+Alertas HTML de `notifications@getontop.com` (Global Account en USD):
+
+| Tipo | Señales | direction | moneda |
+|------|---------|-----------|--------|
+| Transferencia enviada | "transfer was sent", "Amount sent … USD" | `out` | USD (Amount sent) |
+| Pago recibido | "payment has arrived", "Amount received" | `in` | USD |
+| Statement / profile update | "statement is here", "Details updated" | — | ignore |
+
+El lado COP en Bancolombia (Pexto / abono) llega por el parser Bancolombia; no dedupe entre cuentas.
 
 ### Desconocido
 
