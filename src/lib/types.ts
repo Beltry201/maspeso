@@ -85,6 +85,8 @@ export type Debt = {
   paymentsCount: number;
   /** Suma de pagos con monto conocido (moneda de la deuda). */
   paidTotalMinor: number;
+  /** YYYY-MM-DD del último pago del período corriente (si hay). */
+  lastPaidAt: string | null;
 };
 
 export type DebtPaymentSource = "quick" | "agent" | "manual";
@@ -114,6 +116,8 @@ export type Subscription = {
   active: boolean;
   /** YYYY-MM: pagada o actualizada este período → sale del preview de la foto. */
   satisfiedMonth: string | null;
+  /** YYYY-MM-DD en que se marcó pagada (última vez). */
+  satisfiedAt: string | null;
 };
 
 export type RatePair = "USDCOP" | "MXNCOP" | "USDMXN";

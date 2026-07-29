@@ -27,12 +27,14 @@ Crédito rotativo (tarjeta) y crédito de cuota fija comparten entidad; `kind` d
 
 | Acción | Qué hace |
 |--------|----------|
-| Botón "Marcar pagada" | `satisfied_month` + fila `debt_payment` (source=quick, monto = cuota mínima si hay) |
+| Botón "Marcar pagada" | `satisfied_month` + fila `debt_payment` (source=quick, `paid_at` = hoy real, monto = cuota mínima si hay) |
 | "Pendiente" | Quita `satisfied_month` y borra solo el pago quick del mes |
 | `add_debt_payment` | Registra cuota (pasada o actual); opcional `applyToBalance` baja el saldo |
 | `add_past_installments` | N cuotas históricas sin monto ("ya pagué 5") |
 
 El saldo **no** se recalcula solo desde la suma de pagos: el usuario/agente declara el saldo actual. El historial sirve para progreso y para que el agente sepa cuántas cuotas van.
+
+La UI de Obligaciones muestra ciclo: "Pagada el X · próxima Y" o "Vence el X · en N días". Tarjetas muestran corte y pago desde el instrumento (`statement_close_day` / `payment_due_day`). El **Calendario** (rail ⌘5) proyecta el mes con bandas corte→pago.
 
 ## Qué hace el agente
 
@@ -45,8 +47,10 @@ El saldo **no** se recalcula solo desde la suma de pagos: el usuario/agente decl
 ## UX
 
 - No hay tabla tipo banco como home.
-- Lista en **Obligaciones**: "Marcar pagada" → chip "Pagada" + acción secundaria "Pendiente" (no "Deshacer").
-- Muestra cuotas pagadas y saldo original cuando difiere del actual.
+- Lista en **Obligaciones**: "Marcar pagada" → chip "Pagada el X" + acción secundaria "Pendiente" (no "Deshacer").
+- Muestra cuotas pagadas, próxima fecha y saldo original cuando difiere del actual.
+- Editor de deuda: campo **Cuotas ya pagadas** ajusta el historial (`setDebtPaymentsCount`) sin tocar el saldo.
+- **Calendario**: vista del mes con vencimientos y ventanas corte→pago de tarjetas.
 
 ## Fecha "libre de deudas" (ADR 004, amarre 2)
 

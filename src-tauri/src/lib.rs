@@ -152,6 +152,12 @@ pub fn run() {
             sql: include_str!("../migrations/023_payment_plan_living_buffer.sql"),
             kind: MigrationKind::Up,
         },
+        Migration {
+            version: 24,
+            description: "subscription_satisfied_at",
+            sql: include_str!("../migrations/024_subscription_satisfied_at.sql"),
+            kind: MigrationKind::Up,
+        },
     ];
 
     tauri::Builder::default()

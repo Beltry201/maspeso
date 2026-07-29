@@ -7,6 +7,7 @@ import { listExchangeRates } from "./ledger";
 import { categoryLabel } from "./import/categories";
 import {
   DEFAULT_FX_RATES,
+  toCopMinor,
   toUsdCents,
   type FxRates,
 } from "./money";
@@ -112,6 +113,76 @@ export async function listRecentEntries(): Promise<LedgerMovement[]> {
     account: r.institution
       ? `${r.institution}${r.instrument_label ? ` · ${r.instrument_label}` : ""}`
       : "Efectivo",
+  }));
+}
+
+/** Movimiento para el calendario: fecha YMD + monto en COP base (heat map / totales). */
+export type CalendarMovement = {
+  id: string;
+  bookedYmd: string;
+  direction: EntryDirection;
+  amountMinor: number;
+  currency: Currency;
+  /** Monto en COP (pesos) para comparar días / instrumentos. */
+  amountBaseMinor: number;
+  category: string;
+  categoryLabel: string;
+  label: string;
+  instrumentId: string | null;
+  instrumentLabel: string | null;
+  institution: string | null;
+};
+
+type CalendarMovementRow = {
+  id: string;
+  booked_at: string;
+  direction: EntryDirection;
+  amount_minor: number;
+  currency: Currency;
+  category: string;
+  label: string;
+  instrument_id: string | null;
+  instrument_label: string | null;
+  institution: string | null;
+};
+
+/** Movimientos del mes calendario (por booked_at), con FX a COP. */
+export async function listMovementsForMonth(
+  year: number,
+  month: number,
+): Promise<CalendarMovement[]> {
+  const db = await getDb();
+  const rates = await loadRates();
+  const first = `${year}-${String(month).padStart(2, "0")}-01`;
+  const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const last = `${year}-${String(month).padStart(2, "0")}-${String(lastDay).padStart(2, "0")}`;
+
+  const rows = await db.select<CalendarMovementRow[]>(
+    `SELECT e.id, e.booked_at, e.direction, e.amount_minor, e.currency,
+            e.category, e.label, e.instrument_id,
+            i.label AS instrument_label, b.institution
+     FROM ledger_entry e
+     LEFT JOIN instrument i ON i.id = e.instrument_id
+     LEFT JOIN bank_account b ON b.id = i.bank_account_id
+     WHERE e.excluded = 0
+       AND substr(e.booked_at, 1, 10) BETWEEN $1 AND $2
+     ORDER BY e.booked_at ASC, e.id ASC`,
+    [first, last],
+  );
+
+  return rows.map((r) => ({
+    id: r.id,
+    bookedYmd: r.booked_at.slice(0, 10),
+    direction: r.direction,
+    amountMinor: r.amount_minor,
+    currency: r.currency,
+    amountBaseMinor: toCopMinor(r.amount_minor, r.currency, rates),
+    category: r.category,
+    categoryLabel: categoryLabel(r.category),
+    label: r.label,
+    instrumentId: r.instrument_id,
+    instrumentLabel: r.instrument_label,
+    institution: r.institution,
   }));
 }
 

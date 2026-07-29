@@ -8,12 +8,15 @@ Fugas recurrentes visibles. Arriendo/servicios públicos pueden modelarse aquí 
 
 ## Modelo mental
 
-`Subscription`: label, amount, currency, cycle (`monthly|yearly|weekly`), nextCharge?, active.
+`Subscription`: label, amount, currency, cycle (`monthly|yearly|weekly`), nextCharge?, satisfiedMonth?, satisfiedAt?, active.
+
+`nextCharge` (YYYY-MM-DD) ancla el cobro en el calendario. Al marcar pagada se escribe `satisfiedAt` (fecha real) y se avanza `nextCharge` un ciclo; "Pendiente" revierte ambos.
 
 ## Captura mínima
 
 - Las que el usuario recuerde (Netflix, Spotify, gym…).
 - Arriendo / internet como fijos grandes — prioridad alta en onboarding.
+- **Próximo cobro** (opcional): sin fecha no aparecen en el Calendario.
 
 ## Qué hace el agente
 

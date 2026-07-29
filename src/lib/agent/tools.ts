@@ -685,6 +685,7 @@ export async function executeTool(
           dueDay: d.dueDay,
           interestNote: d.interestNote,
           satisfiedThisMonth: d.satisfiedMonth != null,
+          lastPaidAt: d.lastPaidAt,
         })),
       };
     }
@@ -802,6 +803,9 @@ export async function executeTool(
           amountMinor: s.amountMinor,
           currency: s.currency,
           cycle: s.cycle,
+          nextCharge: s.nextCharge,
+          satisfiedThisMonth: s.satisfiedMonth != null,
+          satisfiedAt: s.satisfiedAt,
         })),
       };
     }

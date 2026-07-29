@@ -1,8 +1,15 @@
 import { todayIso } from "./agent/environment";
 import { getDb } from "./db";
 import { newId } from "./ids";
-import { listBankAccounts } from "./import/accounts";
+import {
+  listBankAccounts,
+  updateInstrumentDeclaration,
+} from "./import/accounts";
 import { syncAllCreditDebts } from "./import/credit-debt-sync";
+import {
+  advanceChargeDate,
+  rollbackChargeDate,
+} from "./obligations/cycle";
 import type {
   AgentTone,
   Currency,
@@ -71,6 +78,7 @@ type DebtRow = {
   instrument_id: string | null;
   payments_count: number | null;
   paid_total_minor: number | null;
+  last_paid_at: string | null;
 };
 
 type DebtPaymentRow = {
@@ -90,7 +98,10 @@ const DEBT_SELECT = `
          d.archived_at, d.satisfied_month, d.instrument_id,
          (SELECT COUNT(*) FROM debt_payment p WHERE p.debt_id = d.id) AS payments_count,
          (SELECT COALESCE(SUM(p.amount_minor), 0) FROM debt_payment p
-          WHERE p.debt_id = d.id AND p.amount_minor IS NOT NULL) AS paid_total_minor
+          WHERE p.debt_id = d.id AND p.amount_minor IS NOT NULL) AS paid_total_minor,
+         (SELECT p.paid_at FROM debt_payment p
+          WHERE p.debt_id = d.id AND p.period_month = d.satisfied_month
+          ORDER BY p.paid_at DESC LIMIT 1) AS last_paid_at
   FROM debt d`;
 
 type SubRow = {
@@ -102,6 +113,7 @@ type SubRow = {
   next_charge: string | null;
   active: number;
   satisfied_month: string | null;
+  satisfied_at: string | null;
 };
 
 function mapProfile(row: ProfileRow): Profile {
@@ -151,6 +163,7 @@ function mapDebt(row: DebtRow): Debt {
     instrumentId: row.instrument_id ?? null,
     paymentsCount: row.payments_count ?? 0,
     paidTotalMinor: row.paid_total_minor ?? 0,
+    lastPaidAt: row.last_paid_at ?? null,
   };
 }
 
@@ -177,6 +190,7 @@ function mapSub(row: SubRow): Subscription {
     nextCharge: row.next_charge,
     active: row.active === 1,
     satisfiedMonth: row.satisfied_month ?? null,
+    satisfiedAt: row.satisfied_at ?? null,
   };
 }
 
@@ -354,6 +368,7 @@ export async function createDebt(input: {
     instrumentId: null,
     paymentsCount: 0,
     paidTotalMinor: 0,
+    lastPaidAt: null,
   };
 }
 
@@ -362,14 +377,16 @@ export async function createSubscription(input: {
   amountMinor: number;
   currency: Currency;
   cycle?: SubscriptionCycle;
+  nextCharge?: string | null;
 }): Promise<Subscription> {
   const db = await getDb();
   const id = newId();
   const cycle = input.cycle ?? "monthly";
+  const nextCharge = input.nextCharge ?? null;
   await db.execute(
-    `INSERT INTO subscription (id, label, amount_minor, currency, cycle, active)
-     VALUES ($1, $2, $3, $4, $5, 1)`,
-    [id, input.label, input.amountMinor, input.currency, cycle],
+    `INSERT INTO subscription (id, label, amount_minor, currency, cycle, next_charge, active)
+     VALUES ($1, $2, $3, $4, $5, $6, 1)`,
+    [id, input.label, input.amountMinor, input.currency, cycle, nextCharge],
   );
   return {
     id,
@@ -377,9 +394,10 @@ export async function createSubscription(input: {
     amountMinor: input.amountMinor,
     currency: input.currency,
     cycle,
-    nextCharge: null,
+    nextCharge,
     active: true,
     satisfiedMonth: null,
+    satisfiedAt: null,
   };
 }
 
@@ -518,12 +536,18 @@ export async function updateDebt(
       ? patch.interestNote
       : current.interestNote;
 
-  // Actualizar saldo/cuota = “al día” este mes (fallback de pagada).
-  const moneyTouched =
-    patch.balanceMinor !== undefined || patch.minPaymentMinor !== undefined;
-  const satisfiedMonth = moneyTouched
-    ? currentPeriodMonth()
-    : current.satisfiedMonth;
+  // Saldo 0 → pagada este mes. Subir/editar saldo con deuda > 0 no pisa el toggle
+  // Pendiente/Pagada (el editor no es “marcar pagada”).
+  let satisfiedMonth = current.satisfiedMonth;
+  if (patch.balanceMinor !== undefined && balanceMinor <= 0) {
+    satisfiedMonth = currentPeriodMonth();
+  } else if (
+    patch.balanceMinor === undefined &&
+    patch.minPaymentMinor !== undefined
+  ) {
+    // Solo cuota: “al día” este mes (fallback de pagada en la foto).
+    satisfiedMonth = currentPeriodMonth();
+  }
 
   const db = await getDb();
   await db.execute(
@@ -545,6 +569,14 @@ export async function updateDebt(
       id,
     ],
   );
+
+  // Tarjeta ligada: el refresh re-sincroniza debt ← instrument; hay que
+  // escribir el saldo al instrumento o el sync lo pisa con el valor viejo.
+  if (current.instrumentId && patch.balanceMinor !== undefined) {
+    await updateInstrumentDeclaration(current.instrumentId, {
+      balanceMinor,
+    });
+  }
 }
 
 /** Soft-delete: sale de la foto; el registro queda archivado. */
@@ -574,6 +606,7 @@ export async function updateSubscription(
     amountMinor?: number;
     currency?: Currency;
     cycle?: SubscriptionCycle;
+    nextCharge?: string | null;
   },
 ): Promise<void> {
   const current = await getSubscription(id);
@@ -583,19 +616,32 @@ export async function updateSubscription(
   const amountMinor = patch.amountMinor ?? current.amountMinor;
   const currency = patch.currency ?? current.currency;
   const cycle = patch.cycle ?? current.cycle;
+  const nextCharge =
+    patch.nextCharge !== undefined ? patch.nextCharge : current.nextCharge;
   const moneyTouched =
     patch.amountMinor !== undefined || patch.cycle !== undefined;
   const satisfiedMonth = moneyTouched
     ? currentPeriodMonth()
     : current.satisfiedMonth;
+  const satisfiedAt = moneyTouched ? todayIso() : current.satisfiedAt;
 
   const db = await getDb();
   await db.execute(
     `UPDATE subscription
      SET label = $1, amount_minor = $2, currency = $3, cycle = $4,
-         satisfied_month = $5, updated_at = datetime('now')
-     WHERE id = $6 AND active = 1`,
-    [label, amountMinor, currency, cycle, satisfiedMonth, id],
+         next_charge = $5, satisfied_month = $6, satisfied_at = $7,
+         updated_at = datetime('now')
+     WHERE id = $8 AND active = 1`,
+    [
+      label,
+      amountMinor,
+      currency,
+      cycle,
+      nextCharge,
+      satisfiedMonth,
+      satisfiedAt,
+      id,
+    ],
   );
 }
 
@@ -625,16 +671,25 @@ export async function markObligationSatisfied(
         debtId: id,
         amountMinor: debt.minPaymentMinor,
         periodMonth: month,
-        paidAt: `${month}-01`,
+        paidAt: todayIso(),
         source: "quick",
         note: "Marcada pagada este mes",
       });
     }
   } else {
+    const sub = await getSubscription(id);
+    if (!sub) throw new Error("Suscripción no encontrada");
+    const paidAt = todayIso();
+    const nextCharge =
+      sub.nextCharge != null
+        ? advanceChargeDate(sub.nextCharge, sub.cycle)
+        : null;
     await db.execute(
-      `UPDATE subscription SET satisfied_month = $1, updated_at = datetime('now')
-       WHERE id = $2 AND active = 1`,
-      [month, id],
+      `UPDATE subscription
+       SET satisfied_month = $1, satisfied_at = $2, next_charge = $3,
+           updated_at = datetime('now')
+       WHERE id = $4 AND active = 1`,
+      [month, paidAt, nextCharge ?? sub.nextCharge, id],
     );
   }
 }
@@ -659,10 +714,19 @@ export async function clearObligationSatisfied(
       [id, month],
     );
   } else {
+    const sub = await getSubscription(id);
+    if (!sub) throw new Error("Suscripción no encontrada");
+    // Si se avanzó next_charge al marcar, revertir un ciclo.
+    const nextCharge =
+      sub.satisfiedAt != null && sub.nextCharge != null
+        ? rollbackChargeDate(sub.nextCharge, sub.cycle)
+        : sub.nextCharge;
     await db.execute(
-      `UPDATE subscription SET satisfied_month = NULL, updated_at = datetime('now')
-       WHERE id = $1 AND active = 1`,
-      [id],
+      `UPDATE subscription
+       SET satisfied_month = NULL, satisfied_at = NULL, next_charge = $1,
+           updated_at = datetime('now')
+       WHERE id = $2 AND active = 1`,
+      [nextCharge, id],
     );
   }
 }
@@ -802,6 +866,64 @@ export async function addPastDebtInstallments(input: {
     });
   }
   return input.count;
+}
+
+/**
+ * Ajusta el total de cuotas registradas al número declarado.
+ * Suma cuotas históricas si faltan; borra las más antiguas si sobran.
+ * No toca el saldo.
+ */
+export async function setDebtPaymentsCount(
+  debtId: string,
+  targetCount: number,
+): Promise<void> {
+  if (!Number.isInteger(targetCount) || targetCount < 0 || targetCount > 360) {
+    throw new Error("Cuotas pagadas: usa un entero entre 0 y 360.");
+  }
+  const debt = await getDebt(debtId);
+  if (!debt) throw new Error("Deuda no encontrada");
+
+  const current = debt.paymentsCount;
+  if (targetCount === current) return;
+
+  if (targetCount > current) {
+    const toAdd = targetCount - current;
+    // Colocar las nuevas antes de las existentes (o mes anterior si no hay).
+    const payments = await listDebtPayments(debtId);
+    let lastPeriodMonth: string | undefined;
+    if (payments.length > 0) {
+      const oldest = [...payments].sort((a, b) =>
+        a.periodMonth < b.periodMonth ? -1 : a.periodMonth > b.periodMonth ? 1 : 0,
+      )[0];
+      const [y, m] = oldest.periodMonth.split("-").map(Number);
+      const prev = new Date(y, m - 2, 1);
+      lastPeriodMonth = `${prev.getFullYear()}-${String(prev.getMonth() + 1).padStart(2, "0")}`;
+    }
+    await addPastDebtInstallments({
+      debtId,
+      count: toAdd,
+      lastPeriodMonth,
+      note: "Cuotas ya pagadas (ajuste manual)",
+    });
+    return;
+  }
+
+  // target < current: borrar las más antiguas primero.
+  const payments = await listDebtPayments(debtId);
+  const sorted = [...payments].sort((a, b) =>
+    a.periodMonth < b.periodMonth
+      ? -1
+      : a.periodMonth > b.periodMonth
+        ? 1
+        : a.paidAt < b.paidAt
+          ? -1
+          : 1,
+  );
+  const toRemove = sorted.slice(0, current - targetCount);
+  const db = await getDb();
+  for (const p of toRemove) {
+    await db.execute(`DELETE FROM debt_payment WHERE id = $1`, [p.id]);
+  }
 }
 
 // --- Metas ---
