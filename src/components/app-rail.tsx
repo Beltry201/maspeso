@@ -1,5 +1,6 @@
 import {
   CalendarClock,
+  CalendarDays,
   ChartColumn,
   MessageCircle,
   Settings,
@@ -18,6 +19,7 @@ export type AppView =
   | "movimiento"
   | "metas"
   | "plan"
+  | "calendario"
   | "obligaciones"
   | "ingresos"
   | "chat";
@@ -32,6 +34,7 @@ const NAV_ITEMS: {
   { view: "movimiento", label: "Movimiento", icon: ChartColumn, shortcut: "2" },
   { view: "metas", label: "Metas", icon: Target, shortcut: "3" },
   { view: "plan", label: "Plan", icon: CalendarClock, shortcut: "4" },
+  { view: "calendario", label: "Calendario", icon: CalendarDays, shortcut: "5" },
 ];
 
 type Props = {
@@ -58,13 +61,15 @@ export function AppRail({
       aria-label="Navegación principal"
       className="relative z-10 flex w-14 shrink-0 flex-col items-center gap-1 border-r border-border bg-background/60 py-4"
     >
-      <div
-        aria-hidden
+      <img
+        src="/logo.svg"
+        alt=""
         title="Maspeso"
-        className="mb-3 flex size-8 items-center justify-center rounded-lg bg-primary font-display text-sm font-semibold text-primary-foreground"
-      >
-        M
-      </div>
+        width={32}
+        height={32}
+        className="mb-3 size-8"
+        draggable={false}
+      />
 
       {NAV_ITEMS.map(({ view, label, icon: Icon, shortcut }) => (
         <RailButton

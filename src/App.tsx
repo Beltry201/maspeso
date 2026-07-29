@@ -14,6 +14,7 @@ import { IngresosView } from "@/components/ingresos-view";
 import { MetasView } from "@/components/metas-view";
 import { MovimientoView } from "@/components/movimiento-view";
 import { ObligacionesView } from "@/components/obligaciones-view";
+import { CalendarioView } from "@/components/calendario-view";
 import { PaymentPlanView } from "@/components/payment-plan-view";
 import { BaseCurrencySelect } from "@/components/base-currency-select";
 import { ShortcutsHint } from "@/components/shortcuts-hint";
@@ -36,6 +37,11 @@ import {
   stopClickCapture,
   track,
 } from "@/lib/analytics";
+import {
+  bootDiagnostics,
+  errorMessage,
+  logError,
+} from "@/lib/diagnostics";
 import { checkDbHealth, NotInTauriError } from "@/lib/db";
 import {
   countPendingProposals,
@@ -56,6 +62,7 @@ import {
 import { formatMoney } from "@/lib/money";
 import { computeMoneyPicture } from "@/lib/money-picture";
 import type {
+  BankAccountWithInstruments,
   Debt,
   HeroGoal,
   IncomeStream,
@@ -83,6 +90,7 @@ type LoadState =
       debts: Debt[];
       subscriptions: Subscription[];
       incomes: IncomeStream[];
+      accounts: BankAccountWithInstruments[];
     }
   | { status: "error"; message: string; kind?: "browser" | "db" };
 
@@ -91,6 +99,7 @@ const VIEW_TITLES: Record<AppView, string> = {
   movimiento: "Movimiento",
   metas: "Metas",
   plan: "Plan de pagos",
+  calendario: "Calendario",
   obligaciones: "Obligaciones",
   ingresos: "Ingresos",
   chat: "Agente",
@@ -137,6 +146,7 @@ export default function App() {
       debts: snap.debts,
       subscriptions: snap.subscriptions,
       incomes: snap.incomes,
+      accounts: snap.accounts,
     });
   }, []);
 
@@ -153,6 +163,8 @@ export default function App() {
       await refreshInterceptInbox();
       await refreshIntercept();
       setAlertsEpoch((n) => n + 1);
+    } catch (err) {
+      logError("email", errorMessage(err), { kind: "manual_refresh" });
     } finally {
       setEmailSyncing(false);
     }
@@ -168,7 +180,9 @@ export default function App() {
           setInterceptEpoch((n) => n + 1);
           setAlertsEpoch((n) => n + 1);
         })
-        .catch(() => undefined);
+        .catch((err: unknown) => {
+          logError("email", errorMessage(err), { kind: "poll_sync" });
+        });
     }, 5 * 60 * 1000);
     return () => window.clearInterval(id);
   }, [state.status]);
@@ -208,11 +222,15 @@ export default function App() {
   useEffect(() => {
     let cancelled = false;
 
+    void bootDiagnostics();
+
     refresh()
       .then(async () => {
         if (cancelled) return;
         if (isTauri()) {
-          await syncAllMailboxes().catch(() => undefined);
+          await syncAllMailboxes().catch((err: unknown) => {
+            logError("email", errorMessage(err), { kind: "boot_sync" });
+          });
           const pending = await countPendingProposals();
           if (!cancelled) setPendingInterceptCount(pending);
         }
@@ -224,6 +242,7 @@ export default function App() {
       .catch((err: unknown) => {
         if (cancelled) return;
         const kind = err instanceof NotInTauriError ? "browser" : "db";
+        logError("boot", errorMessage(err), { kind });
         setState({
           status: "error",
           kind,
@@ -279,6 +298,7 @@ export default function App() {
   const subscriptions =
     state.status === "ready" ? state.subscriptions : [];
   const incomes = state.status === "ready" ? state.incomes : [];
+  const accounts = state.status === "ready" ? state.accounts : [];
 
   const navigate = useCallback((next: AppView) => {
     setView(next);
@@ -369,7 +389,7 @@ export default function App() {
 
   return (
     <AppShell
-      wide={view === "foto" || view === "movimiento"}
+      wide={view === "foto" || view === "movimiento" || view === "calendario"}
       full={view === "chat"}
       rail={
         <AppRail
@@ -486,10 +506,29 @@ export default function App() {
               onGoToMetas={() => navigate("metas")}
             />
           )}
+          {view === "calendario" && (
+            <CalendarioView
+              debts={debts}
+              subscriptions={subscriptions}
+              refreshKey={ledgerEpoch}
+              onMarkSatisfied={async (kind, id) => {
+                await markObligationSatisfied(kind, id);
+                void track("feature.obligation_satisfied", { kind });
+                await refresh();
+              }}
+              onClearSatisfied={async (kind, id) => {
+                await clearObligationSatisfied(kind, id);
+                void track("feature.obligation_unsatisfied", { kind });
+                await refresh();
+              }}
+              onGoToObligaciones={() => navigate("obligaciones")}
+            />
+          )}
           {view === "obligaciones" && (
             <ObligacionesView
               debts={debts}
               subscriptions={subscriptions}
+              accounts={accounts}
               onMarkSatisfied={async (kind, id) => {
                 await markObligationSatisfied(kind, id);
                 void track("feature.obligation_satisfied", { kind });

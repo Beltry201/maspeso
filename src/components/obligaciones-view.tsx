@@ -23,25 +23,38 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { bogotaDateIso } from "@/lib/alerts/dates";
 import {
   archiveDebt,
   createDebt,
   createSubscription,
   currentPeriodMonth,
   deactivateSubscription,
+  setDebtPaymentsCount,
   updateDebt,
   updateSubscription,
 } from "@/lib/ledger";
 import { track } from "@/lib/analytics";
 import { formatMoney, monthlyFromCycle } from "@/lib/money";
+import {
+  formatShortDay,
+  nextDueDateDebt,
+  nextDueDateSub,
+  periodStatus,
+  relativeDueLabel,
+  type PeriodStatus,
+} from "@/lib/obligations/cycle";
 import { parseAmountToMinor } from "@/lib/parse-amount";
 import type {
+  BankAccountWithInstruments,
   Currency,
   Debt,
   DebtKind,
+  Instrument,
   Subscription,
   SubscriptionCycle,
 } from "@/lib/types";
+import { cn } from "@/lib/utils";
 
 const DEBT_KIND_LABEL: Record<DebtKind, string> = {
   credit_card: "Tarjeta",
@@ -68,6 +81,7 @@ const CYCLES: SubscriptionCycle[] = ["monthly", "yearly", "weekly"];
 type Props = {
   debts: Debt[];
   subscriptions: Subscription[];
+  accounts?: BankAccountWithInstruments[];
   onMarkSatisfied: (
     kind: "debt" | "subscription",
     id: string,
@@ -96,6 +110,48 @@ function isSatisfiedThisMonth(month: string | null): boolean {
   return month === currentPeriodMonth();
 }
 
+function instrumentForDebt(
+  debt: Debt,
+  accounts: BankAccountWithInstruments[],
+): Instrument | null {
+  if (!debt.instrumentId) return null;
+  for (const a of accounts) {
+    const hit = a.instruments.find((i) => i.id === debt.instrumentId);
+    if (hit) return hit;
+  }
+  return null;
+}
+
+function cycleMetaLine(opts: {
+  status: PeriodStatus;
+  dueYmd: string | null;
+  paidAt: string | null;
+  todayYmd: string;
+}): string | null {
+  if (opts.status === "paid") {
+    const paid = opts.paidAt
+      ? `Pagada el ${formatShortDay(opts.paidAt)}`
+      : "Pagada";
+    if (opts.dueYmd) {
+      return `${paid} · próxima ${formatShortDay(opts.dueYmd)}`;
+    }
+    return paid;
+  }
+  if (opts.dueYmd == null) return null;
+  const rel = relativeDueLabel(opts.dueYmd, opts.todayYmd);
+  if (opts.status === "overdue") {
+    return `Venció el ${formatShortDay(opts.dueYmd)} · ${rel}`;
+  }
+  return `Vence el ${formatShortDay(opts.dueYmd)} · ${rel}`;
+}
+
+function statusClass(status: PeriodStatus): string {
+  if (status === "overdue") return "text-destructive";
+  if (status === "due_soon") return "text-warning";
+  if (status === "paid") return "text-primary";
+  return "text-muted-foreground";
+}
+
 function minorToInput(minor: number, currency: Currency): string {
   if (currency === "COP") {
     return new Intl.NumberFormat("es-CO").format(minor);
@@ -110,6 +166,7 @@ function minorToInput(minor: number, currency: Currency): string {
 export function ObligacionesView({
   debts,
   subscriptions,
+  accounts = [],
   onMarkSatisfied,
   onClearSatisfied,
   onChanged,
@@ -118,6 +175,7 @@ export function ObligacionesView({
   const [editor, setEditor] = useState<Editor>(null);
   const [confirmDelete, setConfirmDelete] = useState<ConfirmDelete>(null);
   const empty = debts.length === 0 && subscriptions.length === 0;
+  const todayYmd = bogotaDateIso();
 
   // Las tarjetas se comportan distinto: deuda a la fecha + corte/pago, no cuota fija.
   const cards = debts.filter(
@@ -180,6 +238,8 @@ export function ObligacionesView({
                     key={d.id}
                     debt={d}
                     isCard
+                    instrument={instrumentForDebt(d, accounts)}
+                    todayYmd={todayYmd}
                     onMark={() => onMarkSatisfied("debt", d.id)}
                     onClear={() => onClearSatisfied("debt", d.id)}
                     onEdit={() =>
@@ -226,6 +286,8 @@ export function ObligacionesView({
                     key={d.id}
                     debt={d}
                     isCard={false}
+                    instrument={null}
+                    todayYmd={todayYmd}
                     onMark={() => onMarkSatisfied("debt", d.id)}
                     onClear={() => onClearSatisfied("debt", d.id)}
                     onEdit={() =>
@@ -276,6 +338,19 @@ export function ObligacionesView({
                 {subscriptions.map((s) => {
                   const done = isSatisfiedThisMonth(s.satisfiedMonth);
                   const monthly = monthlyFromCycle(s.amountMinor, s.cycle);
+                  const dueYmd = nextDueDateSub(s);
+                  const status = periodStatus({
+                    satisfiedMonth: s.satisfiedMonth,
+                    // Si ya pagó, dueYmd es el próximo (next_charge avanzado).
+                    dueYmd: done ? null : dueYmd,
+                    todayYmd,
+                  });
+                  const cycleLine = cycleMetaLine({
+                    status: done ? "paid" : status,
+                    dueYmd,
+                    paidAt: s.satisfiedAt,
+                    todayYmd,
+                  });
                   return (
                     <li
                       key={s.id}
@@ -283,11 +358,12 @@ export function ObligacionesView({
                     >
                       <div className="min-w-0 flex-1">
                         <p
-                          className={`truncate text-sm font-medium ${
+                          className={cn(
+                            "truncate text-sm font-medium",
                             done
                               ? "text-muted-foreground line-through"
-                              : "text-foreground"
-                          }`}
+                              : "text-foreground",
+                          )}
                         >
                           {s.label}
                         </p>
@@ -302,7 +378,20 @@ export function ObligacionesView({
                               /mes
                             </>
                           )}
+                          {!s.nextCharge && (
+                            <> · sin día de cobro</>
+                          )}
                         </p>
+                        {cycleLine && (
+                          <p
+                            className={cn(
+                              "mt-0.5 text-xs",
+                              statusClass(done ? "paid" : status),
+                            )}
+                          >
+                            {cycleLine}
+                          </p>
+                        )}
                       </div>
                       <div className="flex flex-wrap items-center gap-1.5">
                         <p className="tabular mr-1 text-sm text-foreground">
@@ -310,6 +399,7 @@ export function ObligacionesView({
                         </p>
                         <SatisfyButton
                           done={done}
+                          paidAt={s.satisfiedAt}
                           onMark={() => onMarkSatisfied("subscription", s.id)}
                           onClear={() => onClearSatisfied("subscription", s.id)}
                         />
@@ -416,6 +506,8 @@ export function ObligacionesView({
 function DebtRow({
   debt: d,
   isCard,
+  instrument,
+  todayYmd,
   onMark,
   onClear,
   onEdit,
@@ -423,19 +515,37 @@ function DebtRow({
 }: {
   debt: Debt;
   isCard: boolean;
+  instrument: Instrument | null;
+  todayYmd: string;
   onMark: () => Promise<void>;
   onClear: () => Promise<void>;
   onEdit: () => void;
   onDelete: () => void;
 }) {
   const done = isSatisfiedThisMonth(d.satisfiedMonth);
+  const dueYmd = nextDueDateDebt(d, todayYmd);
+  const status = periodStatus({
+    satisfiedMonth: d.satisfiedMonth,
+    dueYmd: done ? null : dueYmd,
+    todayYmd,
+  });
+  const cycleLine = cycleMetaLine({
+    status: done ? "paid" : status,
+    dueYmd,
+    paidAt: d.lastPaidAt,
+    todayYmd,
+  });
+  const closeDay = instrument?.statementCloseDay ?? null;
+  const payDay = instrument?.paymentDueDay ?? d.dueDay;
+
   return (
     <li className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card/40 px-3.5 py-3">
       <div className="min-w-0 flex-1">
         <p
-          className={`truncate text-sm font-medium ${
-            done ? "text-muted-foreground line-through" : "text-foreground"
-          }`}
+          className={cn(
+            "truncate text-sm font-medium",
+            done ? "text-muted-foreground line-through" : "text-foreground",
+          )}
         >
           {d.label}
         </p>
@@ -443,7 +553,8 @@ function DebtRow({
           {isCard ? (
             <>
               Tarjeta
-              {d.dueDay != null ? ` · pago día ${d.dueDay}` : ""}
+              {closeDay != null ? ` · corte día ${closeDay}` : ""}
+              {payDay != null ? ` · pago día ${payDay}` : ""}
               {d.minPaymentMinor != null && (
                 <>
                   {" · mín "}
@@ -480,6 +591,17 @@ function DebtRow({
             </>
           )}
         </p>
+        {cycleLine && (
+          <p className={cn("mt-0.5 text-xs", statusClass(done ? "paid" : status))}>
+            {isCard || d.paymentsCount === 0
+              ? cycleLine
+              : done && d.lastPaidAt
+                ? `Cuota ${d.paymentsCount} pagada el ${formatShortDay(d.lastPaidAt)}${
+                    dueYmd ? ` · próxima ${formatShortDay(dueYmd)}` : ""
+                  }`
+                : cycleLine}
+          </p>
+        )}
       </div>
       <div className="flex flex-wrap items-center gap-1.5">
         {isCard ? (
@@ -493,7 +615,12 @@ function DebtRow({
         ) : (
           <p className="mr-1 text-xs text-muted-foreground">sin cuota</p>
         )}
-        <SatisfyButton done={done} onMark={onMark} onClear={onClear} />
+        <SatisfyButton
+          done={done}
+          paidAt={d.lastPaidAt}
+          onMark={onMark}
+          onClear={onClear}
+        />
         <IconButton label={`Editar ${d.label}`} onClick={onEdit}>
           <Pencil className="size-3.5" aria-hidden />
         </IconButton>
@@ -537,10 +664,12 @@ function IconButton({
 
 function SatisfyButton({
   done,
+  paidAt,
   onMark,
   onClear,
 }: {
   done: boolean;
+  paidAt?: string | null;
   onMark: () => Promise<void>;
   onClear: () => Promise<void>;
 }) {
@@ -549,7 +678,7 @@ function SatisfyButton({
       <div className="flex items-center gap-1">
         <span className="inline-flex h-8 items-center gap-1.5 rounded-full border border-primary/25 bg-primary/10 px-2.5 text-xs font-medium text-primary">
           <Check className="size-3.5" aria-hidden />
-          Pagada
+          {paidAt ? `Pagada el ${formatShortDay(paidAt)}` : "Pagada"}
         </span>
         <Button
           type="button"
@@ -612,6 +741,9 @@ function DebtEditorDialog({
   const [dueDayRaw, setDueDayRaw] = useState(
     debt?.dueDay != null ? String(debt.dueDay) : "",
   );
+  const [paymentsCountRaw, setPaymentsCountRaw] = useState(
+    debt ? String(debt.paymentsCount) : "0",
+  );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -654,12 +786,21 @@ function DebtEditorDialog({
       }
       dueDay = d;
     }
+    let paymentsCount = 0;
+    if (paymentsCountRaw.trim()) {
+      const n = Number(paymentsCountRaw);
+      if (!Number.isInteger(n) || n < 0 || n > 360) {
+        setError("Cuotas pagadas: un entero entre 0 y 360.");
+        return;
+      }
+      paymentsCount = n;
+    }
 
     setSaving(true);
     setError(null);
     try {
       if (mode === "create") {
-        await createDebt({
+        const created = await createDebt({
           label: trimmed,
           kind,
           balanceMinor,
@@ -668,6 +809,9 @@ function DebtEditorDialog({
           dueDay,
           originalBalanceMinor,
         });
+        if (paymentsCount > 0) {
+          await setDebtPaymentsCount(created.id, paymentsCount);
+        }
       } else if (debt) {
         await updateDebt(debt.id, {
           label: trimmed,
@@ -678,6 +822,9 @@ function DebtEditorDialog({
           dueDay,
           originalBalanceMinor,
         });
+        if (paymentsCount !== debt.paymentsCount) {
+          await setDebtPaymentsCount(debt.id, paymentsCount);
+        }
       }
       onSaved();
     } catch (err) {
@@ -785,6 +932,16 @@ function DebtEditorDialog({
               />
             </Field>
           </div>
+          <Field label="Cuotas ya pagadas">
+            <Input
+              value={paymentsCountRaw}
+              onChange={(e) => setPaymentsCountRaw(e.target.value)}
+              placeholder="Ej. 6"
+              disabled={saving}
+              inputMode="numeric"
+              className="tabular"
+            />
+          </Field>
           {error && <p className="text-sm text-destructive">{error}</p>}
           <DialogFooter>
             <Button
@@ -828,6 +985,9 @@ function SubscriptionEditorDialog({
       ? minorToInput(subscription.amountMinor, subscription.currency)
       : "",
   );
+  const [nextCharge, setNextCharge] = useState(
+    subscription?.nextCharge ?? "",
+  );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -843,6 +1003,11 @@ function SubscriptionEditorDialog({
       setError("Ese monto no me cuadró. Prueba algo como 45.000");
       return;
     }
+    const nextChargeVal = nextCharge.trim() || null;
+    if (nextChargeVal && !/^\d{4}-\d{2}-\d{2}$/.test(nextChargeVal)) {
+      setError("La fecha de cobro debe verse como 2026-07-15.");
+      return;
+    }
 
     setSaving(true);
     setError(null);
@@ -853,6 +1018,7 @@ function SubscriptionEditorDialog({
           amountMinor,
           currency,
           cycle,
+          nextCharge: nextChargeVal,
         });
       } else if (subscription) {
         await updateSubscription(subscription.id, {
@@ -860,6 +1026,7 @@ function SubscriptionEditorDialog({
           amountMinor,
           currency,
           cycle,
+          nextCharge: nextChargeVal,
         });
       }
       onSaved();
@@ -934,6 +1101,15 @@ function SubscriptionEditorDialog({
               value={amountRaw}
               onChange={(e) => setAmountRaw(e.target.value)}
               placeholder="Ej. 45.000"
+              disabled={saving}
+              className="tabular"
+            />
+          </Field>
+          <Field label="Próximo cobro (opcional)">
+            <Input
+              type="date"
+              value={nextCharge}
+              onChange={(e) => setNextCharge(e.target.value)}
               disabled={saving}
               className="tabular"
             />

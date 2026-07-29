@@ -40,6 +40,14 @@
   --plan-debt-4: #8b5e4b;
   --plan-debt-5: #5a7a62;
   --plan-debt-6: #7a6540;
+
+  /* Instrumentos / bancos en calendario (capa de gastos) */
+  --account-1: #3d6b8a;
+  --account-2: #8b5e4b;
+  --account-3: #5a7a62;
+  --account-4: #7a6540;
+  --account-5: #6b5a8a;
+  --account-6: #8a5a6b;
 }
 
 /* Dark: misma familia graphite & signal, superficies elevadas sin neon. */
@@ -74,6 +82,13 @@
   --plan-debt-4: #c4896a;
   --plan-debt-5: #7d9b76;
   --plan-debt-6: #b8a06a;
+
+  --account-1: #6b9bb8;
+  --account-2: #c4896a;
+  --account-3: #7d9b76;
+  --account-4: #b8a06a;
+  --account-5: #9b8ab8;
+  --account-6: #b88a9b;
 }
 
 @theme inline {
