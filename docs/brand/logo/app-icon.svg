@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" fill="none" role="img" aria-label="Maspeso">
+  <!-- App icon source: full-bleed square. OS applies mask. Enfoque. -->
+  <rect width="1024" height="1024" fill="#0F6E56"/>
+  <circle cx="512" cy="512" r="288" stroke="#F3F1EC" stroke-width="40" opacity="0.35"/>
+  <circle cx="512" cy="512" r="176" stroke="#F3F1EC" stroke-width="40"/>
+  <circle cx="512" cy="512" r="72" fill="#F3F1EC"/>
+</svg>
