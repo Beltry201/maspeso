@@ -1,6 +1,6 @@
 [package]
 name = "maspeso"
-version = "0.2.1"
+version = "0.2.2"
 description = "Maspeso — presupuesto personal local-first"
 authors = ["Maspeso"]
 edition = "2021"

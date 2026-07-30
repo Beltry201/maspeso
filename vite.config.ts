@@ -8,6 +8,8 @@ const host = process.env.TAURI_DEV_HOST;
 
 // https://vite.dev/config/
 export default defineConfig(async () => ({
+  // Relative base so /logo.svg and assets resolve inside the Tauri webview.
+  base: "./",
   plugins: [react(), tailwindcss()],
   resolve: {
     alias: {

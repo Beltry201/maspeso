@@ -143,7 +143,7 @@ function ThinkingMark() {
       className="flex items-center px-0.5 py-1"
     >
       <img
-        src="/logo.svg"
+        src={`${import.meta.env.BASE_URL}logo.svg`}
         alt=""
         width={24}
         height={24}
