@@ -25,6 +25,9 @@ import type {
   IncomeFrequency,
   IncomeKind,
   IncomeStream,
+  Investment,
+  InvestmentKind,
+  InvestmentStatus,
   Profile,
   ProfileActivity,
   Subscription,
@@ -1093,6 +1096,175 @@ export async function addContribution(input: {
   };
 }
 
+// --- Inversiones (cajitas + CDT; docs/domains/investments.md) ---
+
+type InvestmentRow = {
+  id: string;
+  label: string;
+  kind: InvestmentKind;
+  provider: string | null;
+  principal_minor: number;
+  currency: Currency;
+  annual_rate_bp: number | null;
+  opened_at: string | null;
+  matures_at: string | null;
+  auto_renew: number;
+  bank_account_id: string | null;
+  status: InvestmentStatus;
+  closed_at: string | null;
+};
+
+function mapInvestment(row: InvestmentRow): Investment {
+  return {
+    id: row.id,
+    label: row.label,
+    kind: row.kind,
+    provider: row.provider,
+    principalMinor: row.principal_minor,
+    currency: row.currency,
+    annualRateBp: row.annual_rate_bp,
+    openedAt: row.opened_at,
+    maturesAt: row.matures_at,
+    autoRenew: row.auto_renew === 1,
+    bankAccountId: row.bank_account_id,
+    status: row.status,
+    closedAt: row.closed_at,
+  };
+}
+
+export async function listActiveInvestments(): Promise<Investment[]> {
+  const db = await getDb();
+  const rows = await db.select<InvestmentRow[]>(
+    `SELECT * FROM investment WHERE status = 'active'
+     ORDER BY matures_at IS NULL, matures_at, created_at`,
+  );
+  return rows.map(mapInvestment);
+}
+
+export async function getInvestment(id: string): Promise<Investment | null> {
+  const db = await getDb();
+  const rows = await db.select<InvestmentRow[]>(
+    "SELECT * FROM investment WHERE id = $1 AND status = 'active'",
+    [id],
+  );
+  const row = rows[0];
+  return row ? mapInvestment(row) : null;
+}
+
+export async function createInvestment(input: {
+  label: string;
+  kind: InvestmentKind;
+  principalMinor: number;
+  currency?: Currency;
+  provider?: string | null;
+  annualRateBp?: number | null;
+  openedAt?: string | null;
+  maturesAt?: string | null;
+  autoRenew?: boolean;
+  bankAccountId?: string | null;
+}): Promise<Investment> {
+  const db = await getDb();
+  const id = newId();
+  const currency = input.currency ?? "COP";
+  await db.execute(
+    `INSERT INTO investment
+       (id, label, kind, provider, principal_minor, currency, annual_rate_bp,
+        opened_at, matures_at, auto_renew, bank_account_id)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+    [
+      id,
+      input.label,
+      input.kind,
+      input.provider ?? null,
+      input.principalMinor,
+      currency,
+      input.annualRateBp ?? null,
+      input.openedAt ?? null,
+      input.maturesAt ?? null,
+      input.autoRenew ? 1 : 0,
+      input.bankAccountId ?? null,
+    ],
+  );
+  return {
+    id,
+    label: input.label,
+    kind: input.kind,
+    provider: input.provider ?? null,
+    principalMinor: input.principalMinor,
+    currency,
+    annualRateBp: input.annualRateBp ?? null,
+    openedAt: input.openedAt ?? null,
+    maturesAt: input.maturesAt ?? null,
+    autoRenew: input.autoRenew ?? false,
+    bankAccountId: input.bankAccountId ?? null,
+    status: "active",
+    closedAt: null,
+  };
+}
+
+export async function updateInvestment(
+  id: string,
+  patch: {
+    label?: string;
+    provider?: string | null;
+    principalMinor?: number;
+    currency?: Currency;
+    annualRateBp?: number | null;
+    openedAt?: string | null;
+    maturesAt?: string | null;
+    autoRenew?: boolean;
+  },
+): Promise<void> {
+  const current = await getInvestment(id);
+  if (!current) throw new Error("Inversión no encontrada");
+
+  const label = patch.label ?? current.label;
+  const provider =
+    patch.provider !== undefined ? patch.provider : current.provider;
+  const principalMinor = patch.principalMinor ?? current.principalMinor;
+  const currency = patch.currency ?? current.currency;
+  const annualRateBp =
+    patch.annualRateBp !== undefined
+      ? patch.annualRateBp
+      : current.annualRateBp;
+  const openedAt =
+    patch.openedAt !== undefined ? patch.openedAt : current.openedAt;
+  const maturesAt =
+    patch.maturesAt !== undefined ? patch.maturesAt : current.maturesAt;
+  const autoRenew = patch.autoRenew ?? current.autoRenew;
+
+  const db = await getDb();
+  await db.execute(
+    `UPDATE investment
+     SET label = $1, provider = $2, principal_minor = $3, currency = $4,
+         annual_rate_bp = $5, opened_at = $6, matures_at = $7, auto_renew = $8,
+         updated_at = datetime('now')
+     WHERE id = $9 AND status = 'active'`,
+    [
+      label,
+      provider,
+      principalMinor,
+      currency,
+      annualRateBp,
+      openedAt,
+      maturesAt,
+      autoRenew ? 1 : 0,
+      id,
+    ],
+  );
+}
+
+/** Retiro o vencimiento: sale de la foto; el registro queda cerrado. */
+export async function closeInvestment(id: string): Promise<void> {
+  const db = await getDb();
+  await db.execute(
+    `UPDATE investment
+     SET status = 'closed', closed_at = datetime('now'), updated_at = datetime('now')
+     WHERE id = $1 AND status = 'active'`,
+    [id],
+  );
+}
+
 // --- Tasas de cambio ---
 
 type RateRow = {
@@ -1134,6 +1306,7 @@ export async function loadLedgerSnapshot() {
     subscriptions,
     goals,
     accounts,
+    investments,
     exchangeRates,
   ] = await Promise.all([
     loadProfile(),
@@ -1141,6 +1314,7 @@ export async function loadLedgerSnapshot() {
     listActiveSubscriptions(),
     listActiveGoals(),
     listBankAccounts(),
+    listActiveInvestments(),
     listExchangeRates(),
   ]);
 
@@ -1154,5 +1328,14 @@ export async function loadLedgerSnapshot() {
     if (r.pair === "MXNCOP") rates.MXNCOP = r.rate;
   }
 
-  return { profile, incomes, debts, subscriptions, goals, accounts, rates };
+  return {
+    profile,
+    incomes,
+    debts,
+    subscriptions,
+    goals,
+    accounts,
+    investments,
+    rates,
+  };
 }

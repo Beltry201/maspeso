@@ -129,6 +129,52 @@ export type ExchangeRate = {
   source: string;
 };
 
+/** equity reservado en schema; sin UI ni mutaciones en Fase 5. */
+export type InvestmentKind = "savings_pocket" | "cdt" | "equity";
+export type InvestmentStatus = "active" | "closed";
+
+/** Posición donde la plata rinde (docs/domains/investments.md). */
+export type Investment = {
+  id: string;
+  label: string;
+  kind: InvestmentKind;
+  /** Entidad: Nu, Nequi, Bancolombia… */
+  provider: string | null;
+  /** Saldo/capital actual. */
+  principalMinor: number;
+  currency: Currency;
+  /** Tasa E.A. en basis points (12.5% = 1250). null = desconocida. */
+  annualRateBp: number | null;
+  openedAt: string | null;
+  /** Solo CDT (YYYY-MM-DD). */
+  maturesAt: string | null;
+  /** CDT: renovación automática (trampa típica: renueva a tasa peor). */
+  autoRenew: boolean;
+  bankAccountId: string | null;
+  status: InvestmentStatus;
+  closedAt: string | null;
+};
+
+/** Resumen de inversiones para la foto. */
+export type InvestmentsSummary = {
+  /** Cajitas: líquidas, suman a liquidity/runway. */
+  pocketsCopMinor: number;
+  pocketsCount: number;
+  /** CDTs: plata con candado, NO liquidez. */
+  lockedCopMinor: number;
+  cdtCount: number;
+  /** Próximo vencimiento de CDT (si hay). */
+  nextMaturity: {
+    id: string;
+    label: string;
+    maturesAt: string;
+    principalMinor: number;
+    currency: Currency;
+    autoRenew: boolean;
+  } | null;
+  items: Investment[];
+};
+
 export type GoalStatus = "active" | "paused" | "completed";
 
 export type Goal = {
@@ -218,8 +264,10 @@ export type MoneyPicture = {
   pendingObligations: UpcomingObligation[];
   /** Streams de ingreso activos, mensualizados en moneda base. */
   incomeLines: IncomeLine[];
-  /** Liquidez por cuenta/divisa (bancos con saldo + efectivo). */
+  /** Liquidez por cuenta/divisa (bancos con saldo + efectivo + cajitas). */
   liquidity: LiquiditySummary;
+  /** Inversiones: cajitas (líquidas) + CDTs (plata con candado). */
+  investments: InvestmentsSummary;
   /** Hay deudas o suscripciones activas (aunque el preview esté vacío). */
   hasObligations: boolean;
   /** Meta destacada (deadline más cercana). */

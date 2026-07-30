@@ -278,7 +278,16 @@ function GeneralSection() {
           disabled={updateBusy}
           onClick={() => void handleCheckUpdate()}
         >
-          {updateBusy ? "Buscando…" : "Buscar actualización"}
+          {/* Ancho fijo al texto más largo: evita que el botón cambie de tamaño
+              al pasar a "Buscando…" (el resize animado deja artefactos en WKWebView). */}
+          <span className="grid place-items-center">
+            <span aria-hidden className="invisible col-start-1 row-start-1">
+              Buscar actualización
+            </span>
+            <span className="col-start-1 row-start-1">
+              {updateBusy ? "Buscando…" : "Buscar actualización"}
+            </span>
+          </span>
         </Button>
         {updateStatus ? (
           <p className="text-xs text-muted-foreground">{updateStatus}</p>

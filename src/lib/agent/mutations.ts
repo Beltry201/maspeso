@@ -5,17 +5,21 @@ import {
   addPastDebtInstallments,
   archiveDebt,
   archiveIncome,
+  closeInvestment,
   createDebt,
   createGoal,
   createIncome,
+  createInvestment,
   createSubscription,
   deactivateSubscription,
   getDebt,
   getGoal,
   getIncome,
+  getInvestment,
   getSubscription,
   listActiveDebts,
   listActiveIncome,
+  listActiveInvestments,
   listActiveSubscriptions,
   listExchangeRates,
   listGoals,
@@ -25,6 +29,7 @@ import {
   updateDebt,
   updateGoal,
   updateIncome,
+  updateInvestment,
   updatePrimaryIncome,
   updateSubscription,
 } from "../ledger";
@@ -55,6 +60,8 @@ import type {
   IncomeKind,
   IncomeStream,
   Instrument,
+  Investment,
+  InvestmentKind,
   PaymentPlanMode,
   PaymentStrategy,
   Subscription,
@@ -201,6 +208,39 @@ export type MutationAction =
   | { op: "add_contribution"; id: string; amountMinor: number; note?: string }
   | { op: "set_goal_status"; id: string; status: GoalStatus }
   | {
+      /** Cajita remunerada o CDT (docs/domains/investments.md). */
+      op: "create_investment";
+      label: string;
+      kind: Extract<InvestmentKind, "savings_pocket" | "cdt">;
+      principalMinor: number;
+      currency?: Currency;
+      provider?: string | null;
+      /** Tasa E.A. en % (12.5 = 12,5% E.A.). */
+      annualRatePct?: number | null;
+      /** YYYY-MM-DD */
+      openedAt?: string | null;
+      /** Solo CDT: YYYY-MM-DD */
+      maturesAt?: string | null;
+      autoRenew?: boolean;
+    }
+  | {
+      op: "update_investment";
+      id: string;
+      label?: string;
+      principalMinor?: number;
+      currency?: Currency;
+      provider?: string | null;
+      annualRatePct?: number | null;
+      openedAt?: string | null;
+      maturesAt?: string | null;
+      autoRenew?: boolean;
+    }
+  | {
+      /** Retiro o vencimiento: la inversión sale de la foto. */
+      op: "close_investment";
+      id: string;
+    }
+  | {
       /** Registra un movimiento real en el historial (transferencia, compra, pago). */
       op: "add_movement";
       label: string;
@@ -280,6 +320,8 @@ const CYCLE = new Set(["weekly", "monthly", "yearly"]);
 const CURRENCY = new Set(["COP", "USD", "MXN"]);
 const GOAL_STATUS = new Set(["active", "paused", "completed"]);
 const PAYMENT_STRATEGY = new Set(["minimum", "full", "agent"]);
+/** equity reservado: sin mutaciones en Fase 5. */
+const INVESTMENT_KIND = new Set(["savings_pocket", "cdt"]);
 
 /**
  * Minúsculas sin tildes/diacríticos, para matching tolerante:
@@ -404,6 +446,36 @@ async function findGoalInText(text?: string | null): Promise<Goal | null> {
   const hits = goals
     .filter((g) => hay.includes(fold(g.title)))
     .sort((a, b) => b.title.length - a.title.length);
+  return hits[0] ?? null;
+}
+
+/** Resuelve inversión por UUID o por nombre (exacto → parcial). */
+export async function findInvestment(ref: string): Promise<Investment | null> {
+  const trimmed = ref.trim();
+  if (!trimmed) return null;
+  const byId = await getInvestment(trimmed);
+  if (byId) return byId;
+
+  const investments = await listActiveInvestments();
+  const needle = fold(trimmed);
+  const exact = investments.find((i) => fold(i.label) === needle);
+  if (exact) return exact;
+  const partial = investments.find(
+    (i) =>
+      fold(i.label).includes(needle) || needle.includes(fold(i.label)),
+  );
+  return partial ?? null;
+}
+
+async function findInvestmentInText(
+  text?: string | null,
+): Promise<Investment | null> {
+  if (!text?.trim()) return null;
+  const investments = await listActiveInvestments();
+  const hay = fold(text);
+  const hits = investments
+    .filter((i) => hay.includes(fold(i.label)))
+    .sort((a, b) => b.label.length - a.label.length);
   return hits[0] ?? null;
 }
 
@@ -673,6 +745,42 @@ export async function canonicalizeMutation(
       }
       return { ok: true, action: { ...action, id: goal.id } };
     }
+    case "update_investment":
+    case "close_investment": {
+      const inv =
+        (await findInvestment(action.id)) ??
+        (action.op === "update_investment" && action.label
+          ? await findInvestment(action.label)
+          : null) ??
+        (await findInvestmentInText(hint));
+      if (!inv) {
+        const names = (await listActiveInvestments())
+          .map((i) => i.label)
+          .join(", ");
+        return {
+          ok: false,
+          error: names
+            ? `Inversión no encontrada. Activas: ${names}. Para una NUEVA usa create_investment.`
+            : "No hay inversiones activas. Usa create_investment.",
+        };
+      }
+      if (action.op === "close_investment") {
+        return { ok: true, action: { ...action, id: inv.id } };
+      }
+      const byExactId = await getInvestment(action.id);
+      const renaming =
+        !!action.label &&
+        action.label.toLowerCase() !== inv.label.toLowerCase() &&
+        !!byExactId;
+      return {
+        ok: true,
+        action: {
+          ...action,
+          id: inv.id,
+          label: renaming ? action.label : undefined,
+        },
+      };
+    }
     case "add_movement": {
       // Sin instrumento = efectivo; no hay nada que resolver.
       if (action.instrumentId == null) {
@@ -875,6 +983,43 @@ export function describeMutation(action: MutationAction): string {
             : "Reactivar meta";
       return label;
     }
+    case "create_investment": {
+      const ccy = action.currency ?? "COP";
+      const kindLabel = action.kind === "cdt" ? "CDT" : "Cajita";
+      const bits = [
+        formatMoney(action.principalMinor, ccy),
+        action.annualRatePct != null ? `${action.annualRatePct}% E.A.` : null,
+        action.maturesAt ? `vence ${action.maturesAt}` : null,
+      ].filter(Boolean);
+      return `Sumar ${kindLabel} "${action.label}" · ${bits.join(" · ")}`;
+    }
+    case "update_investment": {
+      const ccy = action.currency ?? "COP";
+      const bits = [
+        action.principalMinor != null
+          ? `saldo ${formatMoney(action.principalMinor, ccy)}`
+          : null,
+        action.annualRatePct !== undefined
+          ? action.annualRatePct == null
+            ? "sin tasa"
+            : `tasa ${action.annualRatePct}% E.A.`
+          : null,
+        action.maturesAt !== undefined
+          ? action.maturesAt
+            ? `vence ${action.maturesAt}`
+            : "sin vencimiento"
+          : null,
+        action.autoRenew !== undefined
+          ? action.autoRenew
+            ? "renueva sola"
+            : "sin renovación automática"
+          : null,
+        action.label ? `nombre "${action.label}"` : null,
+      ].filter(Boolean);
+      return `Actualizar inversión${bits.length ? `: ${bits.join(" · ")}` : ""}`;
+    }
+    case "close_investment":
+      return "Cerrar inversión (retiro o vencimiento)";
     case "add_movement": {
       const verb = action.direction === "in" ? "Entra" : "Sale";
       return `${verb} ${formatMoney(action.amountMinor, action.currency ?? "COP")} · "${action.label}"${
@@ -1225,6 +1370,65 @@ export async function applyMutation(
               ? "marcada como cumplida"
               : "reactivada";
         return { ok: true, message: `Meta "${current.title}" ${verb}.` };
+      }
+      case "create_investment": {
+        if (!act.label.trim() || act.principalMinor <= 0) {
+          return { ok: false, error: "Inversión incompleta" };
+        }
+        if (act.kind === "cdt" && !act.maturesAt) {
+          return {
+            ok: false,
+            error: "Un CDT necesita maturesAt (fecha de vencimiento).",
+          };
+        }
+        const inv = await createInvestment({
+          label: act.label.trim(),
+          kind: act.kind,
+          principalMinor: act.principalMinor,
+          currency: act.currency ?? "COP",
+          provider: act.provider ?? null,
+          annualRateBp: pctToBp(act.annualRatePct),
+          openedAt: act.openedAt ?? null,
+          maturesAt: act.maturesAt ?? null,
+          autoRenew: act.autoRenew ?? false,
+        });
+        const kindLabel = inv.kind === "cdt" ? "CDT" : "Cajita";
+        return {
+          ok: true,
+          message: `${kindLabel} "${inv.label}" registrada (${formatMoney(inv.principalMinor, inv.currency)}${
+            inv.maturesAt ? `, vence ${inv.maturesAt}` : ""
+          }).`,
+        };
+      }
+      case "update_investment": {
+        const current = await getInvestment(act.id);
+        if (!current) return { ok: false, error: "Inversión no encontrada" };
+        await updateInvestment(act.id, {
+          label: act.label,
+          provider: act.provider,
+          principalMinor: act.principalMinor,
+          currency: act.currency,
+          annualRateBp:
+            act.annualRatePct !== undefined
+              ? pctToBp(act.annualRatePct)
+              : undefined,
+          openedAt: act.openedAt,
+          maturesAt: act.maturesAt,
+          autoRenew: act.autoRenew,
+        });
+        return {
+          ok: true,
+          message: `"${act.label ?? current.label}" actualizada.`,
+        };
+      }
+      case "close_investment": {
+        const current = await getInvestment(act.id);
+        if (!current) return { ok: false, error: "Inversión no encontrada" };
+        await closeInvestment(act.id);
+        return {
+          ok: true,
+          message: `"${current.label}" cerrada: ya no cuenta en tu foto. Si la plata fue a una cuenta, meta o deuda, regístralo aparte.`,
+        };
       }
       case "add_movement": {
         const hit =
@@ -1802,6 +2006,82 @@ export function parseMutationAction(
       if (!ref || !status) return null;
       return { op, id: ref, status };
     }
+    case "create_investment": {
+      const label = typeof raw.label === "string" ? raw.label.trim() : "";
+      const principalMinor = num(raw.principalMinor) ?? num(raw.amountMinor);
+      const kind =
+        typeof raw.kind === "string" && INVESTMENT_KIND.has(raw.kind)
+          ? (raw.kind as "savings_pocket" | "cdt")
+          : null;
+      if (!label || !kind || principalMinor == null || principalMinor <= 0) {
+        return null;
+      }
+      const currency =
+        typeof raw.currency === "string" && CURRENCY.has(raw.currency)
+          ? (raw.currency as Currency)
+          : undefined;
+      const provider =
+        typeof raw.provider === "string" && raw.provider.trim()
+          ? raw.provider.trim()
+          : undefined;
+      return {
+        op,
+        label,
+        kind,
+        principalMinor,
+        currency,
+        provider,
+        annualRatePct: parseRatePct(raw.annualRatePct),
+        openedAt: parseIsoDate(raw.openedAt),
+        maturesAt: parseIsoDate(raw.maturesAt),
+        autoRenew: raw.autoRenew === true ? true : undefined,
+      };
+    }
+    case "update_investment": {
+      const id = typeof raw.id === "string" ? raw.id.trim() : "";
+      const label =
+        typeof raw.label === "string" ? raw.label.trim() : undefined;
+      const ref = id || label;
+      if (!ref) return null;
+      const currency =
+        typeof raw.currency === "string" && CURRENCY.has(raw.currency)
+          ? (raw.currency as Currency)
+          : undefined;
+      const provider =
+        raw.provider === null
+          ? null
+          : typeof raw.provider === "string" && raw.provider.trim()
+            ? raw.provider.trim()
+            : undefined;
+      return {
+        op,
+        id: ref,
+        label,
+        principalMinor:
+          num(raw.principalMinor) ?? num(raw.amountMinor) ?? undefined,
+        currency,
+        provider,
+        annualRatePct:
+          raw.annualRatePct === undefined
+            ? undefined
+            : parseRatePct(raw.annualRatePct),
+        openedAt:
+          raw.openedAt === undefined ? undefined : parseIsoDate(raw.openedAt),
+        maturesAt:
+          raw.maturesAt === undefined
+            ? undefined
+            : parseIsoDate(raw.maturesAt),
+        autoRenew:
+          typeof raw.autoRenew === "boolean" ? raw.autoRenew : undefined,
+      };
+    }
+    case "close_investment": {
+      const id = typeof raw.id === "string" ? raw.id.trim() : "";
+      const label =
+        typeof raw.label === "string" ? raw.label.trim() : undefined;
+      const ref = id || label;
+      return ref ? { op, id: ref } : null;
+    }
     case "add_movement": {
       const label = typeof raw.label === "string" ? raw.label.trim() : "";
       const amountMinor = num(raw.amountMinor);
@@ -1964,6 +2244,34 @@ export function parseMutationAction(
     default:
       return null;
   }
+}
+
+/** Tasa E.A. en % (12.5 = 12,5%) → basis points para la DB. null limpia. */
+function pctToBp(pct: number | null | undefined): number | null | undefined {
+  if (pct === undefined) return undefined;
+  if (pct === null) return null;
+  return Math.round(pct * 100);
+}
+
+/** % E.A. razonable (0–100); null borra; inválido se ignora. */
+function parseRatePct(raw: unknown): number | null | undefined {
+  if (raw === null) return null;
+  const n =
+    typeof raw === "number"
+      ? raw
+      : typeof raw === "string" && raw.trim()
+        ? Number(raw.replace(",", "."))
+        : NaN;
+  if (!Number.isFinite(n) || n < 0 || n > 100) return undefined;
+  return n;
+}
+
+/** YYYY-MM-DD; null borra; inválido se ignora. */
+function parseIsoDate(raw: unknown): string | null | undefined {
+  if (raw === null) return null;
+  if (typeof raw !== "string") return undefined;
+  const trimmed = raw.trim();
+  return /^\d{4}-\d{2}-\d{2}$/.test(trimmed) ? trimmed : undefined;
 }
 
 /** null borra la tasa; string no vacío la guarda; cualquier otra cosa se ignora. */

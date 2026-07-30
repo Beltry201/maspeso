@@ -340,6 +340,16 @@ const SEEDED_PROMPTS: Record<string, { prompt: string; display: string }> = {
       "Quiero revisar o sumar ingresos (salario, proyectos, rentas). Usa listIncome y propón create_income o update_income.",
     display: "Ajustar ingresos",
   },
+  new_investment: {
+    prompt:
+      "Quiero registrar una inversión que ya tengo (cajita remunerada o CDT). Usa listInvestments primero. Pregúntame lo mínimo (dónde está, cuánto hay; tasa y vencimiento si los sé) y propón create_investment.",
+    display: "Registrar inversión",
+  },
+  investment_advice: {
+    prompt:
+      "Tengo plata que podría poner a rendir. Revisa mi situación completa (getMoneyPicture, listDebts, listInvestments, listGoals): ¿me conviene invertir ya o hay algo que va primero? Si aplica, busca tasas vigentes de cajitas y CDTs con webSearch y recomiéndame opciones concretas con el rendimiento en MIS pesos.",
+    display: "¿Dónde pongo mi plata?",
+  },
 };
 
 /** Comandos del composer (con "/") — reemplazan a las pills del menú. */
@@ -409,6 +419,13 @@ const SLASH_COMMANDS: SlashCommand[] = [
     value: "review_goal_plan",
     keywords: "plan meta aporte",
     needsHeroGoal: true,
+  },
+  {
+    id: "investment",
+    label: "Inversiones",
+    hint: "Registrar cajita o CDT, o pedir asesoría",
+    value: "investment_advice",
+    keywords: "inversion cdt cajita rendimiento bolsillo invertir",
   },
 ];
 

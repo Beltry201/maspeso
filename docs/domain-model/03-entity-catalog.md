@@ -15,6 +15,7 @@ Checklist para schema local. Atributos = mínimos; ampliar solo con requisito cl
 | **GoalContribution** | amount, currency, at, note? | add | Goal |
 | **PaymentPlan** | mode (live\|fixed), lockedAt?, allocations JSON, goalId?, goalAmount?, anchors | upsert, clear | Debt, Goal |
 | **ExchangeRate** | pair (USDCOP\|MXNCOP\|…), rate, asOf, source | upsert | Profile |
+| **Investment** | label, kind (savings_pocket\|cdt; equity reservado), provider?, principal, currency, annualRateBp?, openedAt?, maturesAt?, autoRenew?, status | create, update, close | Profile, BankAccount? — ver [investments](../domains/investments.md) |
 
 ### Value objects (no tablas propias salvo necesidad)
 
@@ -43,7 +44,7 @@ Ver [`02-finance-uml.md`](./02-finance-uml.md).
 |---------|------|
 | BankConnection, Transaction ledger completo | open banking nunca v1 |
 | **EmailMailbox**, **EmailMessage**, **InterceptProposal** | interceptor local — ver [email-intercept](../domains/email-intercept.md) |
-| Investment, Portfolio | fuera de boundaries |
+| Portfolio / posiciones de bolsa | diseñadas en [investments](../domains/investments.md); implementación diferida. `Investment` renta fija SÍ entra (Fase 5) |
 | Household, SharedBudget | multi-usuario fuera |
 | TaxProfile, Invoice | fuera |
 

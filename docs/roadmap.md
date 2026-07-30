@@ -10,6 +10,7 @@ Estado vivo. Ninguna fase avanza sin cerrar la anterior por escrito.
 | 2 | Agente maestro v1 (diagnóstico + prioridades) | **CERRADA** |
 | 3 | Metas + plan del agente | **CERRADA** |
 | 4 | Multi-divisa completa + import de extractos | **CERRADA** |
+| 5 | Inversiones: renta fija + agente asesor | **EN CURSO** |
 
 ## Fase -1 — Trabajo de campo documental (CERRADA)
 
@@ -105,6 +106,20 @@ Estado vivo. Ninguna fase avanza sin cerrar la anterior por escrito.
 - Reemplazar/fusionar un mes ya confirmado.
 - Convertir TC automáticamente en `Debt`.
 
+## Fase 5 — Inversiones (EN CURSO)
+
+**Criterio de cierre:** el usuario registra cajitas y CDTs por chat con Aplicar; la Foto muestra liquidez remunerada y plata con candado; el agente recomienda productos concretos con tasas verificadas en runtime y cruza la decisión contra deuda/colchón/metas.
+
+**Alcance:**
+- Frontera redefinida en [`product-boundaries.md`](product-boundaries.md): orientación de inversión sí; ejecución, custodia y sync con brokers no.
+- Dominio renta fija: cajitas (liquidez remunerada) + CDT (plata con candado, vencimiento como evento de asignación). Spec: [`docs/domains/investments.md`](domains/investments.md).
+- Doctrina de inversión con evidencia en [`master-agent-knowledge.md`](domains/master-agent-knowledge.md) + destilada al system prompt.
+- Tools `listInvestments` + mutaciones `create/update/close_investment` vía Aplicar.
+
+**Diferido (no bloquea cierre):**
+- Bolsa / renta variable: diseñada en la spec, implementación en la siguiente iteración.
+- Cotizaciones en vivo / APIs de mercado; notificación local de vencimiento de CDT (se integra al dominio de notificaciones).
+
 ## Siguiente
 
 Uso real y pulido: agente con cashflow + metas + multi-divisa. Sin fase numerada obligatoria.
@@ -121,4 +136,4 @@ Uso real y pulido: agente con cashflow + metas + multi-divisa. Sin fase numerada
 
 ## Diferido indefinidamente
 
-Open banking, inversión, multi-usuario, mobile, Linux. Ver [`product-boundaries.md`](product-boundaries.md).
+Open banking, ejecución de órdenes / trading, multi-usuario, mobile, Linux. Ver [`product-boundaries.md`](product-boundaries.md).

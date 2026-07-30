@@ -6,6 +6,7 @@ import { computeMoneyPicture } from "../money-picture";
 import {
   listActiveDebts,
   listActiveIncome,
+  listActiveInvestments,
   listActiveSubscriptions,
   listDebtPayments,
   listGoals,
@@ -57,6 +58,9 @@ const MUTATION_OP_ENUM = [
   "set_goal_plan",
   "add_contribution",
   "set_goal_status",
+  "create_investment",
+  "update_investment",
+  "close_investment",
   "set_instrument_balance",
   "add_movement",
   "upsert_payment_plan",
@@ -151,6 +155,15 @@ export const AGENT_TOOLS: ToolDef[] = [
       name: "listGoals",
       description:
         "Lista metas (target, ahorrado, restante, plan mensual, deadline, status).",
+      parameters: { type: "object", properties: {}, additionalProperties: false },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "listInvestments",
+      description:
+        "Lista inversiones activas: cajitas remuneradas (líquidas, ya suman en liquidez/runway) y CDTs (plata con candado, NO líquida) — label, provider, saldo, tasa E.A., vencimiento y autoRenew. Alta/edición: proposeChange create_investment / update_investment / close_investment.",
       parameters: { type: "object", properties: {}, additionalProperties: false },
     },
   },
@@ -351,7 +364,7 @@ export const AGENT_TOOLS: ToolDef[] = [
               kind: {
                 type: "string",
                 description:
-                  "Deuda: credit_card|student|consumer|other. Ingreso: salary|freelance|assets|bonus|other.",
+                  "Deuda: credit_card|student|consumer|other. Ingreso: salary|freelance|assets|bonus|other. Inversión: savings_pocket (cajita remunerada) | cdt.",
                 enum: [
                   "credit_card",
                   "student",
@@ -361,6 +374,8 @@ export const AGENT_TOOLS: ToolDef[] = [
                   "freelance",
                   "assets",
                   "bonus",
+                  "savings_pocket",
+                  "cdt",
                 ],
               },
               certainty: {
@@ -451,6 +466,35 @@ export const AGENT_TOOLS: ToolDef[] = [
                   "add_movement: fecha YYYY-MM-DD del movimiento. Default hoy.",
               },
               currency: { type: "string", enum: ["COP", "USD", "MXN"] },
+              principalMinor: {
+                type: "number",
+                description:
+                  "Inversión: saldo/capital actual (COP enteros; USD/MXN centavos). create_investment / update_investment.",
+              },
+              provider: {
+                type: ["string", "null"],
+                description:
+                  "Inversión: entidad (Nu, Nequi, Bancolombia…).",
+              },
+              annualRatePct: {
+                type: ["number", "null"],
+                description:
+                  "Inversión: tasa E.A. en porcentaje (12.5 = 12,5% E.A.). null = borrar. En cajitas es la tasa vigente declarada.",
+              },
+              openedAt: {
+                type: ["string", "null"],
+                description: "Inversión: fecha de apertura YYYY-MM-DD.",
+              },
+              maturesAt: {
+                type: ["string", "null"],
+                description:
+                  "CDT: fecha de vencimiento YYYY-MM-DD (obligatoria en create_investment kind cdt).",
+              },
+              autoRenew: {
+                type: "boolean",
+                description:
+                  "CDT: renovación automática al vencer (trampa típica: renueva a tasa peor).",
+              },
               title: {
                 type: "string",
                 description: "Título de la meta (create_goal / referencia).",
@@ -607,6 +651,38 @@ export async function executeTool(
               balanceUpdatedAt: a.balanceUpdatedAt,
             })),
             unknownBalances: picture.liquidity.unknownBalances,
+          },
+          investments: {
+            pockets:
+              picture.investments.pocketsCount > 0
+                ? {
+                    count: picture.investments.pocketsCount,
+                    total: formatMoney(
+                      picture.investments.pocketsCopMinor,
+                      base,
+                    ),
+                    note: "Cajitas líquidas: YA incluidas en liquidity/runway.",
+                  }
+                : null,
+            locked:
+              picture.investments.cdtCount > 0
+                ? {
+                    count: picture.investments.cdtCount,
+                    total: formatMoney(picture.investments.lockedCopMinor, base),
+                    note: "CDTs: plata con candado, NO cuenta como liquidez.",
+                  }
+                : null,
+            nextMaturity: picture.investments.nextMaturity
+              ? {
+                  label: picture.investments.nextMaturity.label,
+                  maturesAt: picture.investments.nextMaturity.maturesAt,
+                  amount: formatMoney(
+                    picture.investments.nextMaturity.principalMinor,
+                    picture.investments.nextMaturity.currency,
+                  ),
+                  autoRenew: picture.investments.nextMaturity.autoRenew,
+                }
+              : null,
           },
           upcoming: picture.upcoming.map((o) => ({
             label: o.label,
@@ -846,6 +922,27 @@ export async function executeTool(
           planMonthlyMinor: g.planMonthlyMinor,
           deadline: g.deadline,
           status: g.status,
+        })),
+      };
+    }
+    case "listInvestments": {
+      const investments = await listActiveInvestments();
+      return {
+        ok: true,
+        data: investments.map((i) => ({
+          id: i.id,
+          label: i.label,
+          kind: i.kind,
+          provider: i.provider,
+          principal: formatMoney(i.principalMinor, i.currency),
+          principalMinor: i.principalMinor,
+          currency: i.currency,
+          annualRatePct:
+            i.annualRateBp == null ? null : i.annualRateBp / 100,
+          openedAt: i.openedAt,
+          maturesAt: i.maturesAt,
+          autoRenew: i.autoRenew,
+          liquid: i.kind === "savings_pocket",
         })),
       };
     }

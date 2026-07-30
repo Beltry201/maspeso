@@ -12,6 +12,8 @@ import type {
   HeroGoal,
   IncomeLine,
   IncomeStream,
+  Investment,
+  InvestmentsSummary,
   LiquidityAccount,
   LiquiditySummary,
   MoneyPicture,
@@ -69,10 +71,52 @@ export function pickHeroGoal(goals: Goal[]): HeroGoal | null {
   return listActiveHeroGoals(goals)[0] ?? null;
 }
 
-/** Liquidez: saldos declarados de débito/wallet + efectivo residual del perfil. */
+/** Cajitas líquidas + CDTs con candado (docs/domains/investments.md). */
+function computeInvestments(
+  investments: Investment[],
+  base: Currency,
+  rates: Rates,
+): InvestmentsSummary {
+  const pockets = investments.filter((i) => i.kind === "savings_pocket");
+  const cdts = investments.filter((i) => i.kind === "cdt");
+
+  const pocketsCopMinor = pockets.reduce(
+    (sum, i) => sum + toBaseMinor(i.principalMinor, i.currency, base, rates),
+    0,
+  );
+  const lockedCopMinor = cdts.reduce(
+    (sum, i) => sum + toBaseMinor(i.principalMinor, i.currency, base, rates),
+    0,
+  );
+
+  const next = cdts
+    .filter((i) => i.maturesAt != null)
+    .sort((a, b) => (a.maturesAt as string).localeCompare(b.maturesAt as string))[0];
+
+  return {
+    pocketsCopMinor,
+    pocketsCount: pockets.length,
+    lockedCopMinor,
+    cdtCount: cdts.length,
+    nextMaturity: next
+      ? {
+          id: next.id,
+          label: next.label,
+          maturesAt: next.maturesAt as string,
+          principalMinor: next.principalMinor,
+          currency: next.currency,
+          autoRenew: next.autoRenew,
+        }
+      : null,
+    items: investments,
+  };
+}
+
+/** Liquidez: saldos declarados de débito/wallet + efectivo residual + cajitas. */
 function computeLiquidity(
   profile: Profile,
   accounts: BankAccountWithInstruments[],
+  pockets: Investment[],
   rates: Rates,
 ): LiquiditySummary {
   const base = profile.baseCurrency;
@@ -112,7 +156,14 @@ function computeLiquidity(
     totalCop += toBaseMinor(cashExtraMinor, cashExtraCurrency, base, rates);
   }
 
-  const hasAny = known.length > 0 || cashExtraMinor != null;
+  // Cajitas remuneradas: líquidas de inmediato, cuentan como plata disponible.
+  for (const p of pockets) {
+    byCurrency[p.currency] = (byCurrency[p.currency] ?? 0) + p.principalMinor;
+    totalCop += toBaseMinor(p.principalMinor, p.currency, base, rates);
+  }
+
+  const hasAny =
+    known.length > 0 || cashExtraMinor != null || pockets.length > 0;
   // Saldos conocidos primero (mayor → menor), luego las que faltan por declarar.
   rows.sort(
     (a, b) => (b.balanceCopMinor ?? -1) - (a.balanceCopMinor ?? -1),
@@ -135,12 +186,14 @@ export function computeMoneyPicture(input: {
   subscriptions: Subscription[];
   goals?: Goal[];
   accounts?: BankAccountWithInstruments[];
+  investments?: Investment[];
   rates?: Rates;
 }): MoneyPicture {
   const rates = input.rates ?? DEFAULT_RATES;
   const { profile, incomes, debts, subscriptions } = input;
   const goals = input.goals ?? [];
   const accounts = input.accounts ?? [];
+  const investments = input.investments ?? [];
   const base = profile.baseCurrency;
 
   const baseIncomes = incomes.filter(
@@ -221,8 +274,10 @@ export function computeMoneyPicture(input: {
     .map((d) => d.label);
   const freeIncomplete = hasIncome && debtsMissingMinPayment.length > 0;
 
-  // Liquidez: saldos por cuenta (+ efectivo) → runway derivado.
-  const liquidity = computeLiquidity(profile, accounts, rates);
+  // Liquidez: saldos por cuenta (+ efectivo + cajitas) → runway derivado.
+  const investmentsSummary = computeInvestments(investments, base, rates);
+  const pockets = investments.filter((i) => i.kind === "savings_pocket");
+  const liquidity = computeLiquidity(profile, accounts, pockets, rates);
 
   let runwayMonths: number | null = null;
   let runwayIncomplete = true;
@@ -248,7 +303,8 @@ export function computeMoneyPicture(input: {
     incomes.length > 0 ||
     debts.length > 0 ||
     subscriptions.length > 0 ||
-    goals.length > 0;
+    goals.length > 0 ||
+    investments.length > 0;
 
   return {
     freeThisMonthCop,
@@ -262,6 +318,7 @@ export function computeMoneyPicture(input: {
     pendingObligations,
     incomeLines,
     liquidity,
+    investments: investmentsSummary,
     hasObligations,
     heroGoal: pickHeroGoal(goals),
     activeGoals: listActiveHeroGoals(goals),

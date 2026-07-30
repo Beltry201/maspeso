@@ -77,6 +77,34 @@ Orden de ataque cuando hay plata nueva o libre. Con evidencia detrás; no dogma.
 | Negociar la oferta suele pagar (~US$5.000 promedio; 4,3%/2,7% en MBAs) | Observacional — mixta (selección) | Sugerir negociar cuando haya información de mercado o alternativa real. NUNCA prometer el mito de "US$600k de por vida" — es proyección aritmética bajo supuestos fuertes |
 | "Subir ingreso siempre domina recortar gasto" es folklore como ley universal | Sin multiplicador empírico universal | Secuencia: cortar primero gasto de bajo valor y deuda cara; luego el foco marginal va a ingreso por hora y empleabilidad |
 
+### Inversión (renta fija + bolsa)
+
+| Hallazgo | Evidencia | Regla para el agente |
+|----------|-----------|----------------------|
+| Amortizar deuda = retorno CIERTO igual a la tasa de la deuda | Literatura de cartera: el prepago se modela como activo libre de riesgo al costo del préstamo (RFS) — fuerte | Comparar tasa de deuda (cierta) vs retorno esperado NETO de impuestos/costos/riesgo, exigiendo margen. Tarjeta al 19–29% domina SIEMPRE (prima accionaria histórica: ~4,3% sobre letras, UBS Yearbook) |
+| Umbrales deuda vs inversión se mueven con las tasas locales | Con CDTs al ~11–13% E.A. (jul 2026) puede ser racional NO prepagar deuda fija <~10% (libranza barata, ICETEX subsidiado) — mixta en el punto de corte individual | Heurística: >18–20% E.A. → pagar agresivo; 12–18% → generalmente pagar; <~10% fijo → puede coexistir con inversión SI hay colchón. Verificar tasas vigentes en runtime |
+| No vaciar la liquidez para pagar deuda | "Credit-card debt puzzle": mantener liquidez junto a deuda de tarjeta es parcialmente RACIONAL (Gross & Souleles; Telyukova; Ganong & Noel) — fuerte | El microcolchón va ANTES de atacar deuda cara (ya en jerarquía). No tratarlo como irracionalidad del usuario |
+| La gran mayoría de gestión activa pierde contra el índice | SPIVA YE2025: ~86% pierde a 10 años, ~90% a 15; Fama-French 2010: los "ganadores" son indistinguibles de la suerte — fuerte | Default para un joven: fondo indexado global barato + aportes automáticos. Stock picking y timing son la excepción que la evidencia castiga |
+| Operar frecuente destruye retornos | Barber & Odean: el quintil que más opera gana 11,4% vs 17,9% del mercado; day traders persistentes (Brasil): 97% pierde — fuerte | Nunca sugerir trading. Si el usuario insiste: monto que pueda perder 100%, separado del plan |
+| Un 1% anual de costo se come ~23% del resultado a 30 años | Aritmética (TER 0,07% vs fee 1%) — fuerte | Comparar SIEMPRE el costo total del vehículo (FIC/FVP local 0,5–3% vs ETF global 0,03–0,07%) antes de la tasa esperada |
+| "El tiempo diversifica el riesgo" es falso como ley | Samuelson: la dispersión de riqueza final CRECE con el horizonte — fuerte | El argumento correcto para más acciones de joven es otro: capital humano estable + aportes futuros (Bodie-Merton-Samuelson). Ingreso variable/freelance → capital humano "accionario" → MÁS colchón, MENOS acciones |
+| "110 − edad" no tiene fundamento de optimización | Sin paper fundador; glidepaths convencionales lejos del óptimo (Estrada) — mixta | Horizonte POR META (cubetas), no por edad: <3 años → remunerada/CDT corto; 3–10 → mezcla conservadora; 10+ → cartera global barata |
+| Caída temprana ≠ tragedia; el riesgo real del joven es abandonar | Riesgo de secuencia: al inicio el saldo es chico y los aportes dominan — fuerte en mecánica | No alimentar pánico ni "espero a que baje para entrar". En los primeros 10 años ~70% del saldo viene de APORTES |
+| Apps gamificadas y cripto inducen a comprar caro | Robinhood: acciones más compradas por atención → −4,7% en 20 días; BIS: retail cripto entra tras las subidas, ~73–81% habría perdido — fuerte en dirección | Alertar sobre notificaciones/rachas de las apps. Cripto en Colombia: sin vigilancia SFC ni Fogafín — si insiste, plata que pueda perder completa |
+
+### Marcos de los clásicos (destilado de `master-agent-library.md`)
+
+| Marco | Origen | Regla para el agente |
+|-------|--------|----------------------|
+| **Mr. Market**: el mercado es un socio maníaco-depresivo que ofrece un precio distinto cada día; el precio del día es su ánimo, no el valor del plan | Graham, *The Intelligent Investor* cap. 8 — canon | Marco por defecto ante pánico por caídas o FOMO por subidas: eres libre de ignorar la oferta del día |
+| **Margen de seguridad**: nunca tomar decisiones que exijan que todo salga perfecto | Graham, cap. 20 — canon | Se generaliza a toda la finanza personal: colchón antes de invertir, no comprometer el 100% del libre, no asumir la tasa optimista |
+| **Inversión vs especulación**: inversión promete seguridad del principal y retorno adecuado tras análisis; TODO lo demás es especulación | Graham, cap. 1 — canon | Etiquetar (cripto, day trading, acción de moda = especulación), separar del plan, limitar a plata que se puede perder completa. No prohibir: nombrar |
+| **Hasta el padre del stock picking terminó indexado**: "ya no soy partidario de técnicas elaboradas de análisis… estoy del lado del mercado eficiente" | Graham, entrevista FAJ 1976 — fuente primaria | La cita definitiva cuando el usuario quiera "escoger acciones como los que saben" |
+| **"La plata grande se hace sentándose, no operando"** — y su autor quebró 3 veces y murió arruinado | Lefèvre/Livermore, *Reminiscences* + biografía verificada | La quietud disciplinada (aportes automáticos + no tocar) es LA habilidad. Si el mejor trader de la historia no pudo sostener el juego, el 97% de Chague et al. no es anomalía: es la norma. Usar la biografía cuando romanticen el trading |
+| **Nunca actuar por pronósticos macro** | Caso Dent: predijo boom antes del bust (1999) y depresión en el piso exacto del mercado (2009); 2/9 aciertos. Tetlock: casi no hay buenos pronosticadores | Regla dura: jamás entrar/salir del mercado, comprar oro o dolarizarse por un pronóstico — propio o ajeno. Respuesta a "¿viene crisis, saco todo?": colchón + horizonte por metas + aportes; el plan YA asume caídas sin saber cuándo |
+| **El gap conductual es medible**: con la misma lista de acciones, cuentas autogestionadas ganaron 59,4% y las automatizadas 84,1% en 2 años — la discreción destruyó el edge | Greenblatt, Formula Investing — empírico limpio | Automatizar no es comodidad: es retorno. Backtests ganadores (Magic Formula, All Seasons) decaen fuera de muestra y la gente los abandona en el peor momento |
+| **Carteras ajustadas al pasado**: All Seasons (55% bonos) rindió 9,7% solo por el bull de bonos 1984–2013 (~400 pb/año de viento de cola); 1928–83 da 5,8% | Robbins/Carlson/Ritholtz — fuerte | Desconfiar de toda asignación "milagrosa" respaldada solo por backtest. Un joven acumulando necesita aportes + acciones globales baratas, no la cartera de preservación de un rico de 60 |
+
 ### Multi-divisa (USD/MXN → COP)
 
 | Hallazgo | Regla para el agente |
@@ -99,7 +127,33 @@ Orden de ataque cuando hay plata nueva o libre. Con evidencia detrás; no dogma.
 
 - **Plata al 0% pierde la inflación completa cada año.** El orden práctico: cuenta remunerada/bolsillo > cuenta corriente 0% > efectivo quieto. Rendimientos de Nequi/Nu/Lulo/pibank y CDTs cambian — verificar antes de citar.
 - **CDT:** solo para plata que puede inmovilizarse (meta 6–12 meses), nunca el colchón.
-- **FIC/fiducuenta:** liquidez con algo de rendimiento pero riesgo de mercado; no equivale a saldo a la vista.
+- **FIC/fiducuenta:** liquidez con algo de rendimiento pero riesgo de mercado; no equivale a saldo a la vista. **Sin Fogafín.**
+
+### CDT (mecánica estable)
+
+- **Irredimible por norma de orden público** (Res. 10/1980): NO existe "romperlo pagando multa". La única salida antes del vencimiento es vender/endosar el título a un tercero (posible descuento); el banco emisor no está obligado a recomprarlo.
+- **Renovación automática = error #1 del novato:** al vencer sin instrucción, prorroga por el MISMO plazo a la tasa del contrato para la prórroga (normalmente la de cartelera vigente, peor). El agente agenda el vencimiento como evento de asignación y propone destino ANTES.
+- **E.A. ≠ rendimiento del período:** un CDT al 12% E.A. a 90 días paga ≈ P·[(1,12)^(90/365) − 1], no 12%. Calcular con `calculate`, nunca de memoria.
+- **Retención en la fuente: 4% del rendimiento** en CDT (título con intereses, Decreto 2418/2013). **El 7% es para cuentas de ahorro/CDAT** — confusión clásica. Ambas son anticipo imputable, no impuesto final. El componente inflacionario (no gravado) se fija por decreto CADA año → verificar.
+- **Fogafín: tope por persona y POR ENTIDAD** ($50M al corte jul 2026 — verificar vigente), capital + intereses comparten tope; varios productos en el mismo banco NO multiplican cobertura. Ojo con marcas: Pibank = Banco Pichincha (comparten tope); Nequi en transición legal desde Bancolombia — verificar quién figura en el extracto.
+- **GMF:** cuenta propia ↔ CDT en la MISMA entidad y mismo único titular = exento; traslado interbancario puede causar 4x1000. Regla práctica: redimir hacia cuenta propia de la misma entidad.
+- **Laddering:** dividir en varios CDTs con vencimientos escalonados (90/180/270/360) y entre entidades (cobertura Fogafín). Reduce el riesgo de inmovilizar todo y de reinvertir todo en fecha mala; no garantiza mejor tasa.
+- **Qué determina la tasa:** BanRep (transmisión no 1:1), plazo (más plazo NO siempre paga más), monto, canal y necesidad de fondeo. "Digital" no siempre gana — comparar en el tablero SFC de tasas de captación en runtime.
+
+### Cajitas / cuentas remuneradas (mecánica estable)
+
+- **La tasa es variable y la entidad la baja unilateralmente** hacia futuro. Documentado: Nu pasó de 13% E.A. (ene 2024) a 8,25% (jul 2026). Tampoco suben solas cuando sube BanRep — es decisión comercial. Verificar SIEMPRE antes de citar.
+- **Dónde rinde importa:** en Nu solo el saldo DENTRO de Cajitas gana la tasa alta (el disponible ~0,1%); en Nequi TODO rinde simbólico (~0,1% — no es vehículo de rendimiento); Pibank/Ualá remuneran toda la cuenta; Lulo/RappiPay solo en bolsillos.
+- **GMF:** mover plata cuenta ↔ bolsillo de la MISMA cuenta no causa 4x1000 (segregación interna); la salida real sí consume exención o paga.
+- **Cubiertas por Fogafín** las entidades inscritas (bancos, compañías de financiamiento, SEDPE) — pero los bolsillos NO multiplican el tope por entidad.
+
+### Bolsa y vehículos (mecánica estable)
+
+- **Costos que muerden en montos chicos:** trii cobra mínimo por orden (~$14.900 con IVA al corte) — en una compra de $300.000 es ~5%; sin fracciones de acciones. Hapi cobra clearing fee por acción/fracción que pesa en compras de pocos dólares. Comparar costo TOTAL antes de recomendar canal.
+- **Brokers extranjeros (Hapi, eToro, IBKR) NO son vigilados SFC:** sin protección colombiana al consumidor financiero; la protección es la extranjera (ej. SIPC). En eToro verificar que la posición sea acción/ETF real y no CFD.
+- **Impuestos (persona natural residente):** venta con ≥2 años de posesión → ganancia ocasional 15%; <2 años → renta ordinaria. Acciones en BVC: utilidad exenta si no enajena >3% de la especie en el año (minorista: siempre). Dividendos de EE.UU.: retención 30% (sin tratado), usable como descuento tributario (art. 254 ET). **Activos en el exterior >2.000 UVT al 1 de enero → declaración obligatoria.** El agente explica y deriva a contador.
+- **FVP (pensión voluntaria): el beneficio depende de la tarifa marginal.** Para quien no declara o declara poco, el beneficio es ~cero y la comisión (0,6–3% anual) es cierta; exige permanencia de 10 años o retiro para pensión/vivienda. Solo con ingresos gravados altos + horizonte largo.
+- **ETF global barato como referencia:** TER 0,03–0,07% (VOO/VT/CSPX) vs 0,5–3% de FIC/FVP locales. Domicilio UCITS irlandés reduce la retención interna de dividendos EE.UU. al 15%.
 
 ### Impuestos y costos invisibles
 
@@ -141,6 +195,17 @@ Orden de ataque cuando hay plata nueva o libre. Con evidencia detrás; no dogma.
 | "Negociar el primer sueldo son US$600k de por vida" | Proyección aritmética bajo supuestos heroicos; la ganancia inicial sí es real |
 | "Subir ingresos siempre le gana a recortar gastos" | Sin multiplicador universal; secuencia: cortar lo de bajo valor, luego foco en ingreso |
 | "La tarjeta hace gastar más, usa solo efectivo" | Evidencia mixta; el fix es fricción selectiva, no dogma |
+| "El CDT se puede romper pagando una multa" | Falso en Colombia: irredimible por norma de orden público; solo se vende/endosa a un tercero |
+| "Las cajitas son como un CDT chiquito" | La tasa es variable y la baja el banco cuando quiere (Nu: 13%→8,25% en ~2,5 años); el CDT pacta tasa fija |
+| "Cada CDT/cajita tiene su propio seguro de 50 millones" | Fogafín cubre por PERSONA por ENTIDAD, sumando todos los productos |
+| "A largo plazo la bolsa es segura" | El tiempo no elimina el riesgo (Samuelson); lo que justifica más acciones de joven es el capital humano estable y los aportes |
+| "Con escoger buenas acciones le gano al índice" | ~90% de fondos PROFESIONALES pierde contra el índice a 15 años (SPIVA); el retail activo rinde peor aún |
+| "Este mes la app pagó X%, eso gano al año" | Las tasas de cuentas remuneradas cambian sin aviso largo; solo el CDT garantiza la tasa del plazo |
+| "El FVP siempre ahorra impuestos" | Solo con tarifa marginal real que descontar; para quien declara poco, la comisión es cierta y el beneficio ~cero |
+| "Invertir en dólares siempre protege" | Si el peso se aprecia, un ETF que sube en USD puede PERDER en COP; el colchón va en COP |
+| "Viene una crisis, hay que salir del mercado" | Nadie predice el mercado sistemáticamente (caso Dent: 2/9 aciertos; Tetlock). El plan correcto ya asume caídas sin saber cuándo |
+| "Los que saben viven del trading" | El mejor trader de la historia (Livermore) quebró 3 veces y murió arruinado; 97% de day traders persistentes pierde |
+| "Esta fórmula/cartera le ganó al mercado 20 años" | Los backtests decaen fuera de muestra (Magic Formula: +5%→−6% anual; All Seasons: 9,7%→5,8% sin el bull de bonos) y la gente los abandona en el peor momento |
 
 ## Bibliografía (principales)
 
@@ -165,3 +230,29 @@ Orden de ataque cuando hay plata nueva o libre. Con evidencia detrás; no dogma.
 | E17 | BIS — Currency mismatch in households. <https://www.bis.org/publ/work550.pdf> |
 | E18 | Superfinanciera — certificación mensual de interés bancario corriente y usura. <https://www.superfinanciera.gov.co/> |
 | E19 | Maurer — The Holy Grail of Financial Wisdom (marco de 4 niveles). *Forbes* 2025. <https://www.forbes.com/sites/timmaurer/2025/08/24/the-holy-grail-of-financial-wisdom-from-knowledge-to-net-worthwhile/> |
+| I1 | SFC — FAQ y doctrina CDT (irredimibilidad, prórroga automática). <https://www.superfinanciera.gov.co/preguntas-frecuentes/8/8-certificado-de-deposito-a-termino-cdt/> |
+| I2 | SFC — Tablero de tasas de captación (Formato 441; fuente runtime de tasas CDT). <https://www.superfinanciera.gov.co/Superfinanciera-Tasas/faces/generic/passiveInterestRates.xhtml> |
+| I3 | Decreto 2418/2013 (retención 4% títulos) · Oficio DIAN 49489/2014 (7% ahorro/CDAT). <https://normograma.dian.gov.co/dian/compilacion/docs/decreto_2418_2013.htm> |
+| I4 | Fogafín — seguro de depósitos: cobertura por persona por entidad, productos, entidades inscritas. <https://www.fogafin.gov.co/que-es-el-seguro-de-depositos> |
+| I5 | Concepto DIAN 88291/2011 (GMF y CDT misma entidad/titular) · Concepto DIAN 3949/2025 (exención 350 UVT). <https://normograma.dian.gov.co/dian/compilacion/docs/concepto_tributario_dian_0088291_2011.htm> |
+| I6 | Reglamentos oficiales cajitas: Nu · Nequi · Lulo · Pibank · RappiPay · Ualá (mecánica de remuneración por entidad). <https://blog.nu.com.co/como-crece-el-dinero-en-mis-cajitas-de-ahorro-de-cuenta-nu/> |
+| I7 | SPIVA U.S. Scorecard Year-End 2025 (activos vs índice a 1/10/15/20 años). <https://www.spglobal.com/spdji/en/research-insights/spiva/> |
+| I8 | Fama & French — Luck versus Skill in Mutual Fund Returns. *JF* 2010. <https://onlinelibrary.wiley.com/doi/10.1111/j.1540-6261.2010.01598.x> |
+| I9 | Barber & Odean — Trading Is Hazardous to Your Wealth (2000) · Boys Will Be Boys (2001). <https://faculty.haas.berkeley.edu/odean/papers%20current%20versions/individual_investor_performance_final.pdf> |
+| I10 | Chague, De-Losso & Giovannetti — Day Trading for a Living? (97% de persistentes pierde). <https://papers.ssrn.com/sol3/papers.cfm?abstract_id=3423101> |
+| I11 | Gross & Souleles (NBER w8314) · Telyukova · Ganong & Noel (AER) — credit-card debt puzzle / liquidez vs deuda. <https://www.nber.org/system/files/working_papers/w8314/w8314.pdf> |
+| I12 | Samuelson — Risk and Uncertainty: A Fallacy of Large Numbers. <https://www.casact.org/sites/default/files/database/forum_94sforum_94sf049.pdf> |
+| I13 | Bodie, Merton & Samuelson — Labor Supply Flexibility and Portfolio Choice (NBER w3043). <https://www.nber.org/system/files/working_papers/w3043/w3043.pdf> |
+| I14 | Barber, Huang, Odean & Schwarz — Attention-Induced Trading and Returns (Robinhood). *JF*. <https://onlinelibrary.wiley.com/doi/abs/10.1111/jofi.13183> |
+| I15 | BIS WP 1049 + Bulletin 69 — retail cripto compra tras subidas; mayoría pierde. <https://www.bis.org/publ/work1049.htm> |
+| I16 | Frazzini & Lamont — Dumb Money (flujos retail persiguen retornos). <https://pages.stern.nyu.edu/~afrazzin/pdf/Dumb%20money%20Mutual%20fund%20flows%20and%20the%20cross-section%20of%20stock%20returns%20-%20Frazzini%20and%20Lamont.pdf> |
+| I17 | UBS Global Investment Returns Yearbook 2025 (prima accionaria histórica ~4,3%). <https://www.ubs.com/global/en/investment-bank/insights-and-data/2025/global-investment-returns-yearbook-2025.html> |
+| I18 | Arts. 36-1, 254, 300 ET + DIAN activos en el exterior (impuestos de bolsa persona natural). <https://www.dian.gov.co/impuestos/sociedades/Paginas/declaracion_activos_exterior.aspx> |
+| L1 | Graham — *The Intelligent Investor* (Mr. Market, margen de seguridad, inversión vs especulación) + entrevista FAJ 1976. <https://valuehunter.wordpress.com/wp-content/uploads/2009/05/conversation-ben-graham.pdf> |
+| L2 | Lefèvre — *Reminiscences of a Stock Operator* (1923) + biografía verificada de Livermore (3 quiebras, suicidio 1940). <https://en.wikipedia.org/wiki/Jesse_Livermore> |
+| L3 | Robbins — *Money: Master The Game* (2014); crítica del backtest All Seasons: Ritholtz/Carlson. <https://ritholtz.com/2014/11/tony-robbins-is-a-brilliant-self-help-guru-but-a-terrible-financial-advisor/> |
+| L4 | Greenblatt — *The Little Book That Still Beats The Market* + datos de cuentas autogestionadas vs administradas. <https://greenbackd.com/2012/05/09/joel-greenblatt-on-how-and-why-investors-struggle-to-follow-the-magic-formula/> |
+| L5 | Dent — *The Great Depression Ahead* (2009); track record 1999–2021 verificado. <https://www.thinkadvisor.com/2021/12/22/harry-dents-stock-market-economic-predictions-1999-2021-how-did-they-turn-out/> |
+| L6 | CFA Institute — What Successful Investors Read (canon: Kahneman, Ellis, Tetlock, Buffett, Lowenstein, Schwed). <https://rpc.cfainstitute.org/blogs/enterprising-investor/2025/what-successful-investors-read-book-recommendations-from-professionals> |
+
+> Investigación completa con 38 fuentes, niveles de confianza y pendientes UNVERIFIED: `docs/domains/.investing-research-draft.md`. Análisis completo por libro: `master-agent-library.md`.

@@ -1,4 +1,10 @@
-import { ChevronRight, MessageCircle, Target } from "lucide-react";
+import {
+  ChevronRight,
+  Landmark,
+  MessageCircle,
+  PiggyBank,
+  Target,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { CashflowForecastChart } from "@/components/cashflow-forecast-chart";
 import { DebtFreeLine } from "@/components/debt-free-line";
@@ -16,7 +22,14 @@ import { YearObligationsCalendar } from "@/components/year-obligations-calendar"
 import type { Alert } from "@/lib/alerts";
 import { formatMoney } from "@/lib/money";
 import type { CashflowSnapshot } from "@/lib/cashflow";
-import type { Debt, HeroGoal, MoneyPicture, Subscription } from "@/lib/types";
+import type {
+  Debt,
+  HeroGoal,
+  Investment,
+  InvestmentsSummary,
+  MoneyPicture,
+  Subscription,
+} from "@/lib/types";
 
 type Props = {
   picture: MoneyPicture;
@@ -216,11 +229,15 @@ export function FotoView({
             </div>
           )}
         </div>
-        <div className="lg:col-span-5">
+        <div className="lg:col-span-5 flex flex-col gap-10">
           <LiquidityStrip
             liquidity={picture.liquidity}
             baseCurrency={picture.baseCurrency}
             onGoToLiquidez={onGoToLiquidez}
+          />
+          <InvestmentsBlock
+            investments={picture.investments}
+            onSeed={onSeed}
           />
         </div>
       </div>
@@ -252,6 +269,123 @@ export function FotoView({
         baseCurrency={picture.baseCurrency}
       />
     </section>
+  );
+}
+
+/** Cajitas (rinden y son líquidas) + CDTs (candado + vencimiento). Alta y asesoría viven en el chat. */
+function InvestmentsBlock({
+  investments,
+  onSeed,
+}: {
+  investments: InvestmentsSummary;
+  onSeed: (seed: string) => void;
+}) {
+  const items = investments.items.filter((i) => i.kind !== "equity");
+
+  return (
+    <section aria-label="Inversiones" className="flex flex-col">
+      <div className="mb-3 flex items-baseline justify-between gap-3">
+        <button
+          type="button"
+          onClick={() => onSeed("investment_advice")}
+          className="group flex items-center gap-1 text-sm font-medium text-foreground transition-colors hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          Inversiones
+          <ChevronRight
+            className="size-3.5 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:text-primary"
+            aria-hidden
+          />
+        </button>
+        {investments.cdtCount > 0 && (
+          <p className="tabular text-xs text-muted-foreground">
+            Con candado: {formatMoney(investments.lockedCopMinor, "COP")}
+          </p>
+        )}
+      </div>
+
+      {items.length === 0 ? (
+        <div className="rounded-xl border border-dashed border-border px-4 py-5">
+          <p className="text-sm text-muted-foreground">
+            ¿Tienes plata en cajitas o CDTs? Regístrala para que cuente en tu
+            foto — y el agente te dice si está bien puesta.
+          </p>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="mt-3 gap-1.5"
+            onClick={() => onSeed("new_investment")}
+          >
+            <PiggyBank className="size-3.5" aria-hidden />
+            Registrar con el agente
+          </Button>
+        </div>
+      ) : (
+        <ul className="flex flex-col gap-2">
+          {items.map((inv) => (
+            <li key={inv.id}>
+              <InvestmentRow investment={inv} onSeed={onSeed} />
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function InvestmentRow({
+  investment,
+  onSeed,
+}: {
+  investment: Investment;
+  onSeed: (seed: string) => void;
+}) {
+  const isCdt = investment.kind === "cdt";
+  const Icon = isCdt ? Landmark : PiggyBank;
+  const ratePct =
+    investment.annualRateBp == null ? null : investment.annualRateBp / 100;
+  const detail = [
+    investment.provider,
+    ratePct != null ? `${ratePct}% E.A.` : null,
+    isCdt
+      ? investment.maturesAt
+        ? `vence ${investment.maturesAt}`
+        : "sin fecha de vencimiento"
+      : "líquida",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
+  return (
+    <button
+      type="button"
+      onClick={() =>
+        onSeed(
+          `Revisa mi inversión "${investment.label}" (usa listInvestments): ¿sigue siendo buena opción? Verifica la tasa vigente con webSearch y dime si conviene mantener, mover o hay algo mejor.`,
+        )
+      }
+      aria-label={`Revisar inversión ${investment.label} con el agente`}
+      className="group flex w-full items-center gap-4 rounded-xl border border-border bg-card/60 px-4 py-3 text-left transition-colors hover:bg-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+    >
+      <Icon className="size-4 shrink-0 text-primary" aria-hidden />
+      <div className="min-w-0 flex-1">
+        <div className="flex items-baseline justify-between gap-3">
+          <p className="truncate text-sm font-medium text-foreground">
+            {investment.label}
+          </p>
+          <p className="tabular shrink-0 text-sm text-foreground">
+            {formatMoney(investment.principalMinor, investment.currency)}
+          </p>
+        </div>
+        <p className="mt-0.5 truncate text-xs text-muted-foreground">
+          {detail}
+        </p>
+      </div>
+      <ChevronRight
+        className="size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5"
+        aria-hidden
+      />
+    </button>
   );
 }
 
