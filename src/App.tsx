@@ -12,6 +12,7 @@ import { LandingView } from "@/components/landing-view";
 import { ImportModal } from "@/components/import-modal";
 import { ManualEntryModal } from "@/components/manual-entry-modal";
 import { IngresosView } from "@/components/ingresos-view";
+import { InversionesView } from "@/components/inversiones-view";
 import { MetasView } from "@/components/metas-view";
 import { MovimientoView } from "@/components/movimiento-view";
 import { ObligacionesView } from "@/components/obligaciones-view";
@@ -104,6 +105,7 @@ const VIEW_TITLES: Record<AppView, string> = {
   calendario: "Calendario",
   obligaciones: "Obligaciones",
   ingresos: "Ingresos",
+  inversiones: "Inversiones",
   chat: "Agente",
 };
 
@@ -475,6 +477,7 @@ export default function App() {
               picture={picture}
               cashflow={cashflow}
               debts={debts}
+              accounts={accounts}
               subscriptions={subscriptions}
               alertsEpoch={alertsEpoch}
               onOpenAlert={handleOpenAlert}
@@ -486,6 +489,7 @@ export default function App() {
               onGoToObligaciones={() => navigate("obligaciones")}
               onGoToPlan={() => navigate("plan")}
               onGoToIngresos={() => navigate("ingresos")}
+              onGoToInversiones={() => navigate("inversiones")}
               onGoToLiquidez={openImport}
             />
           )}
@@ -577,6 +581,12 @@ export default function App() {
                   "Quiero registrar o revisar mis deudas y suscripciones. Pregúntame lo mínimo.",
                 )
               }
+            />
+          )}
+          {view === "inversiones" && (
+            <InversionesView
+              investments={picture.investments}
+              onSeed={openAgentWith}
             />
           )}
           {view === "ingresos" && (

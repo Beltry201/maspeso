@@ -19,6 +19,7 @@ export const APP_SHORTCUTS: AppShortcut[] = [
   { key: "5", label: "Calendario", withMod: true },
   { key: "6", label: "Obligaciones", withMod: true },
   { key: "7", label: "Ingresos", withMod: true },
+  { key: "8", label: "Inversiones", withMod: true },
   { key: "i", label: "Traer extracto", withMod: true },
   { key: "n", label: "Registrar movimiento", withMod: true },
   { key: ",", label: "Ajustes", withMod: true },

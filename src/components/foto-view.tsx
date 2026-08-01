@@ -23,11 +23,13 @@ import type { Alert } from "@/lib/alerts";
 import { formatMoney } from "@/lib/money";
 import type { CashflowSnapshot } from "@/lib/cashflow";
 import type {
+  BankAccountWithInstruments,
   Debt,
   HeroGoal,
   Investment,
   InvestmentsSummary,
   MoneyPicture,
+  PaymentStrategy,
   Subscription,
 } from "@/lib/types";
 
@@ -35,6 +37,7 @@ type Props = {
   picture: MoneyPicture;
   cashflow: CashflowSnapshot | null;
   debts: Debt[];
+  accounts: BankAccountWithInstruments[];
   subscriptions: Subscription[];
   alertsEpoch: number;
   onOpenAlert: (alert: Alert) => void;
@@ -47,6 +50,7 @@ type Props = {
   onGoToObligaciones: () => void;
   onGoToPlan: () => void;
   onGoToIngresos: () => void;
+  onGoToInversiones: () => void;
   onGoToLiquidez: () => void;
 };
 
@@ -54,10 +58,23 @@ type Props = {
  * Job: entender la situación ahora — y qué mover primero.
  * Ancla numérica: lo libre. Firma: el briefing del agente.
  */
+function creditStrategies(
+  accounts: BankAccountWithInstruments[],
+): Record<string, PaymentStrategy | null> {
+  const strategies: Record<string, PaymentStrategy | null> = {};
+  for (const acc of accounts) {
+    for (const inst of acc.instruments) {
+      if (inst.kind === "credit") strategies[inst.id] = inst.paymentStrategy;
+    }
+  }
+  return strategies;
+}
+
 export function FotoView({
   picture,
   cashflow,
   debts,
+  accounts,
   subscriptions,
   alertsEpoch,
   onOpenAlert,
@@ -69,9 +86,11 @@ export function FotoView({
   onGoToObligaciones,
   onGoToPlan,
   onGoToIngresos,
+  onGoToInversiones,
   onGoToLiquidez,
 }: Props) {
   const { briefing, loading, refresh } = useFotoBriefing(picture);
+  const strategies = creditStrategies(accounts);
 
   const empty = !picture.hasAnyData;
   const free = picture.freeThisMonthCop;
@@ -223,6 +242,7 @@ export function FotoView({
               />
               <DebtFreeLine
                 debts={debts}
+                strategies={strategies}
                 onSeed={onSeed}
                 onGoToPlan={onGoToPlan}
               />
@@ -238,6 +258,7 @@ export function FotoView({
           <InvestmentsBlock
             investments={picture.investments}
             onSeed={onSeed}
+            onGoToInversiones={onGoToInversiones}
           />
         </div>
       </div>
@@ -276,9 +297,11 @@ export function FotoView({
 function InvestmentsBlock({
   investments,
   onSeed,
+  onGoToInversiones,
 }: {
   investments: InvestmentsSummary;
   onSeed: (seed: string) => void;
+  onGoToInversiones: () => void;
 }) {
   const items = investments.items.filter((i) => i.kind !== "equity");
 
@@ -287,7 +310,7 @@ function InvestmentsBlock({
       <div className="mb-3 flex items-baseline justify-between gap-3">
         <button
           type="button"
-          onClick={() => onSeed("investment_advice")}
+          onClick={onGoToInversiones}
           className="group flex items-center gap-1 text-sm font-medium text-foreground transition-colors hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           Inversiones

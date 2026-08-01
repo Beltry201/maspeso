@@ -23,6 +23,7 @@ export type AppView =
   | "calendario"
   | "obligaciones"
   | "ingresos"
+  | "inversiones"
   | "chat";
 
 const NAV_ITEMS: {

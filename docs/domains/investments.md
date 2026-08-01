@@ -70,7 +70,8 @@ Alta **solo vía agente** (NL + `proposeChange` + Aplicar). Sin formulario.
 
 ## UX
 
-- La Foto muestra un bloque compacto **Inversiones**: cajitas (rinden y son líquidas) + CDTs con fecha de vencimiento. Click siembra el chat.
+- La Foto muestra un bloque compacto **Inversiones**; el título navega a la vista Inversiones y cada fila siembra el chat con la revisión de esa posición.
+- **Vista Inversiones** (`inversiones-view.tsx`): lente + lanzador, sin formularios. Dos números focales (rinde y es líquida vs con candado), bloque de **próximo vencimiento** con countdown y CTA "Decidir destino" (el evento de asignación es la firma del dominio), grupos Cajitas/CDTs con chip "renueva sola" cuando `auto_renew`.
 - Alta y asesoría viven en el chat. Editar lo puntual: vía agente (`update_investment`).
 
 ## Tools y mutaciones
