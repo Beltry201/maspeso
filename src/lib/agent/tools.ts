@@ -1,5 +1,10 @@
 import { loadCashflowSnapshot } from "../cashflow";
-import { formatDebtFreeMonth, projectDebtFree } from "../debt-free";
+import {
+  formatDebtFreeMonth,
+  isDebtTransactor,
+  paysInFull,
+  projectDebtFree,
+} from "../debt-free";
 import { listBankAccounts } from "../import/accounts";
 import { formatMoney } from "../money";
 import { computeMoneyPicture } from "../money-picture";
@@ -14,7 +19,7 @@ import {
 } from "../ledger";
 import { loadPaymentPlanSnapshot } from "../payment-plan-load";
 import { findDebt } from "./mutations";
-import type { RecommendationType } from "../types";
+import type { PaymentStrategy, RecommendationType } from "../types";
 import {
   calculate,
   dateMath,
@@ -90,7 +95,7 @@ export const AGENT_TOOLS: ToolDef[] = [
     function: {
       name: "listDebts",
       description:
-        "Lista deudas activas: saldo actual, saldo original, cuotas pagadas (count + total), cuota mínima, tipo. Usa listDebtPayments para el historial de una deuda.",
+        "Lista deudas activas: saldo, cuota mínima, interestNote, isTransactor/paysInFull. minPaymentMinor null = falta cuota; 0 en credit_card es VÁLIDO (pago mínimo $0 / paga el total) — no la pidas de nuevo si isTransactor=true. Usa listDebtPayments para el historial.",
       parameters: { type: "object", properties: {}, additionalProperties: false },
     },
   },
@@ -732,7 +737,21 @@ export async function executeTool(
       };
     }
     case "listDebts": {
-      const debts = await listActiveDebts();
+      const [debts, accounts] = await Promise.all([
+        listActiveDebts(),
+        listBankAccounts(),
+      ]);
+      const strategies: Record<
+        string,
+        import("../types").PaymentStrategy | null
+      > = {};
+      for (const acc of accounts) {
+        for (const inst of acc.instruments) {
+          if (inst.kind === "credit") {
+            strategies[inst.id] = inst.paymentStrategy;
+          }
+        }
+      }
       return {
         ok: true,
         data: debts.map((d) => ({
@@ -758,16 +777,30 @@ export async function executeTool(
               ? null
               : formatMoney(d.minPaymentMinor, d.currency),
           minPaymentMinor: d.minPaymentMinor,
+          /** null = desconocida. 0 en credit_card es válido (extracto / paga el total). */
+          minPaymentMissing: d.minPaymentMinor == null,
           dueDay: d.dueDay,
           interestNote: d.interestNote,
+          paysInFull: paysInFull(d.interestNote),
+          isTransactor: isDebtTransactor(d, strategies),
+          instrumentId: d.instrumentId,
           satisfiedThisMonth: d.satisfiedMonth != null,
           lastPaidAt: d.lastPaidAt,
         })),
       };
     }
     case "getDebtFreeProjection": {
-      const debts = await listActiveDebts();
-      const projection = projectDebtFree(debts);
+      const [debts, accounts] = await Promise.all([
+        listActiveDebts(),
+        listBankAccounts(),
+      ]);
+      const strategies: Record<string, PaymentStrategy | null> = {};
+      for (const acc of accounts) {
+        for (const inst of acc.instruments) {
+          if (inst.kind === "credit") strategies[inst.id] = inst.paymentStrategy;
+        }
+      }
+      const projection = projectDebtFree(debts, new Date(), strategies);
       if (projection.status === "ok") {
         return {
           ok: true,

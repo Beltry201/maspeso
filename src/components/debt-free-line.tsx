@@ -3,10 +3,12 @@ import {
   projectDebtFree,
   type DebtFreeMissing,
 } from "@/lib/debt-free";
-import type { Debt } from "@/lib/types";
+import type { Debt, PaymentStrategy } from "@/lib/types";
 
 type Props = {
   debts: Debt[];
+  /** paymentStrategy por instrumentId (tarjetas crédito). */
+  strategies?: Record<string, PaymentStrategy | null>;
   /** Abre el agente con un prompt sembrado. */
   onSeed: (seed: string) => void;
   /** Navega a la vista Plan de pagos. */
@@ -21,8 +23,13 @@ function missingLabel(m: DebtFreeMissing): string {
  * Fecha "libre de deudas" (ADR 004, amarre 2): una línea derivada bajo el
  * orden de pago. Si falta información, dice qué falta en vez de inventar.
  */
-export function DebtFreeLine({ debts, onSeed, onGoToPlan }: Props) {
-  const projection = projectDebtFree(debts);
+export function DebtFreeLine({
+  debts,
+  strategies,
+  onSeed,
+  onGoToPlan,
+}: Props) {
+  const projection = projectDebtFree(debts, new Date(), strategies ?? {});
   if (projection.status === "no_debts") return null;
 
   const seedButton = (label: string, seed: string) => (

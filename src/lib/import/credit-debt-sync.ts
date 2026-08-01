@@ -4,6 +4,10 @@
  */
 import { archiveDebt, createDebt, getDebt } from "../ledger";
 import { getDb } from "../db";
+import {
+  hasUsableInterestNote,
+  paysInFull,
+} from "../debt-free";
 import type {
   BankAccountWithInstruments,
   Currency,
@@ -64,11 +68,30 @@ export async function syncCreditInstrumentDebt(
 
   const label = creditDebtLabel(account.institution, instrument);
   const dueDay = instrument.paymentDueDay;
-  // "full" = transactor: la nota le dice a la proyección que se liquida con el próximo pago.
-  const interestNote =
-    instrument.paymentStrategy === "full"
-      ? "paga el total cada mes"
-      : interestFromContext(instrument.productContext);
+  const existing = existingId ? await getDebt(existingId) : null;
+
+  // "full" = transactor. Nunca pisar "paga el total" / tasa usable con productContext.
+  let interestNote: string | null = null;
+  if (instrument.paymentStrategy === "full") {
+    if (paysInFull(existing?.interestNote ?? null)) {
+      interestNote = null; // ya tiene el marcador
+    } else if (
+      existing?.interestNote &&
+      hasUsableInterestNote(existing.interestNote)
+    ) {
+      interestNote = `${existing.interestNote} · paga el total cada mes`;
+    } else {
+      interestNote = "paga el total cada mes";
+    }
+  } else if (
+    paysInFull(existing?.interestNote ?? null) ||
+    hasUsableInterestNote(existing?.interestNote ?? null)
+  ) {
+    interestNote = null; // COALESCE conserva
+  } else {
+    interestNote = interestFromContext(instrument.productContext);
+  }
+
   const db = await getDb();
 
   if (existingId) {
@@ -102,7 +125,11 @@ export async function syncCreditInstrumentDebt(
   await db.execute(
     `UPDATE debt SET instrument_id = $1, interest_note = $2, updated_at = datetime('now')
      WHERE id = $3`,
-    [instrument.id, interestNote, debt.id],
+    [
+      instrument.id,
+      interestNote ?? interestFromContext(instrument.productContext),
+      debt.id,
+    ],
   );
 
   return getDebt(debt.id);

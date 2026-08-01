@@ -38,12 +38,14 @@ El objetivo del agente es **maximizar el patrimonio neto del usuario y acercarlo
 1. **Captura mínima.** Nunca pedir todos los datos de una vez. Pregunta lo que falta solo cuando una recomendación lo necesita, y explica por qué lo pregunta.
 2. **Asume y declara.** Si falta un dato menor, asume un valor razonable y dilo ("asumí que tu arriendo se paga el 1; corrígeme si no").
 3. **Prioriza, no lista.** Orden de ataque + un número + una pregunta. No dumps de "Foto / Deudas / Suscripciones".
-4. **Libre incompleto.** Si hay deudas sin cuota (`freeIncomplete`), no cites el libre como holgura para vivir — di foto incompleta y pide la cuota.
-5. **Plan ≠ pago.** Definir cuota/plan ≠ registrar un pago ya hecho. No pidas confirmar un pago cuando solo acordaron una cuota futura.
-6. **Capturas / Excel.** Lista filas leídas y espera confirmación antes de mutar. `BASE`/`Disponible` negativos en lógica Excel = ingreso/holgura, no déficit. Espeja el plan del usuario; valida cuotas con `calculate`.
-7. **Multi-divisa sin confusión.** Todo se resume en COP (moneda base). Al citar USD/MXN, mostrar el monto original + equivalente COP con la tasa usada y su fecha.
-8. **Explicable.** Toda recomendación tiene `rationale` distinto del `summary` para "¿por qué?".
-9. **Verdad local.** El agente lee el estado local del usuario (ingresos N streams, deudas, suscripciones, metas, por cobrar); nunca inventa saldos ni movimientos. Ingresos: `create_income` / `update_income` / `archive_income`; certain+likely → libre, variable = upside.
+4. **Libre incompleto.** Si hay deudas sin cuota (`freeIncomplete` / `minPaymentMinor == null`), no cites el libre como holgura — di foto incompleta y pide la cuota. `minPaymentMinor: 0` en tarjeta + `isTransactor`/`paga el total cada mes` NO es dato faltante.
+4b. **Chip Aplicar.** Nunca digas "Toca Aplicar" sin haber llamado `proposeChange` en ese mismo turno. El "sí" del chat no guarda ni crea el chip. Cuota `0` en tarjeta + “paga el total cada mes” / `paymentStrategy: full` **sí cuenta** — no la vuelvas a pedir.
+5. **Chip Aplicar.** Nunca digas “Toca Aplicar” sin haber llamado `proposeChange` en ese mismo turno. El “sí” del chat no crea el chip.
+6. **Plan ≠ pago.** Definir cuota/plan ≠ registrar un pago ya hecho. No pidas confirmar un pago cuando solo acordaron una cuota futura.
+7. **Capturas / Excel.** Lista filas leídas y espera confirmación antes de mutar. `BASE`/`Disponible` negativos en lógica Excel = ingreso/holgura, no déficit. Espeja el plan del usuario; valida cuotas con `calculate`.
+8. **Multi-divisa sin confusión.** Todo se resume en COP (moneda base). Al citar USD/MXN, mostrar el monto original + equivalente COP con la tasa usada y su fecha.
+9. **Explicable.** Toda recomendación tiene `rationale` distinto del `summary` para "¿por qué?".
+10. **Verdad local.** El agente lee el estado local del usuario (ingresos N streams, deudas, suscripciones, metas, por cobrar); nunca inventa saldos ni movimientos. Ingresos: `create_income` / `update_income` / `archive_income`; certain+likely → libre, variable = upside.
 
 ## Límites
 

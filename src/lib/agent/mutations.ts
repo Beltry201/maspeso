@@ -46,6 +46,8 @@ import {
 } from "../money";
 import {
   hasUsableInterestNote,
+  mergeInterestNote,
+  paysInFull,
 } from "../debt-free";
 import type {
   BankAccountWithInstruments,
@@ -1188,15 +1190,36 @@ export async function applyMutation(
         if (!current) return { ok: false, error: "Deuda no encontrada" };
         const noteNorm = normalizeInterestNoteOrError(act.interestNote);
         if (!noteNorm.ok) return noteNorm;
+        const mergedNote =
+          noteNorm.note === undefined
+            ? undefined
+            : mergeInterestNote(current.interestNote, noteNorm.note ?? null);
         await updateDebt(act.id, {
           label: act.label,
           balanceMinor: act.balanceMinor,
           originalBalanceMinor: act.originalBalanceMinor,
           minPaymentMinor: act.minPaymentMinor,
           currency: act.currency,
-          interestNote: noteNorm.note,
+          interestNote: mergedNote,
           dueDay: act.dueDay,
         });
+        // Alinear instrumento: "paga el total" / cuota 0 en tarjeta → strategy full.
+        if (current.instrumentId) {
+          const noteAfter =
+            mergedNote !== undefined ? mergedNote : current.interestNote;
+          const minAfter =
+            act.minPaymentMinor !== undefined
+              ? act.minPaymentMinor
+              : current.minPaymentMinor;
+          if (
+            paysInFull(noteAfter) ||
+            (current.kind === "credit_card" && minAfter === 0)
+          ) {
+            await updateInstrumentDeclaration(current.instrumentId, {
+              paymentStrategy: "full",
+            });
+          }
+        }
         const shown = act.label ?? current.label;
         const ccy = act.currency ?? current.currency;
         const balanceNote =
@@ -1610,6 +1633,15 @@ export async function applyMutation(
               message: `Plan vivo: primero ${top}. Libre de deudas en ${live.monthLabel}.`,
             };
           }
+          if (live.status === "incomplete") {
+            const parts = live.missing.map(
+              (m) => `${m.needs.join(" y ")} de ${m.label}`,
+            );
+            return {
+              ok: false,
+              error: `Faltan datos para el plan: ${parts.join(" · ")}`,
+            };
+          }
           return {
             ok: true,
             message: "Plan de pagos en modo vivo: se recalcula solo.",
@@ -1620,16 +1652,23 @@ export async function applyMutation(
         await setPaymentPlanLive();
         const live = await loadPaymentPlanSnapshot();
         if (live.status !== "ok") {
+          const incompleteDetail =
+            live.status === "incomplete"
+              ? `Faltan datos para fijar el plan: ${live.missing
+                  .map((m) => `${m.needs.join(" y ")} de ${m.label}`)
+                  .join(" · ")}`
+              : null;
           return {
             ok: false,
             error:
-              live.status === "incomplete"
-                ? "Faltan cuota/tasa para fijar el plan"
-                : live.status === "no_income"
-                  ? "Falta ingreso para fijar el plan"
-                  : live.status === "no_debts"
-                    ? "No hay deudas para fijar el plan"
-                    : "No se puede fijar el plan ahora",
+              incompleteDetail ??
+              (live.status === "no_income"
+                ? "Falta ingreso para fijar el plan"
+                : live.status === "no_debts"
+                  ? "No hay deudas para fijar el plan"
+                  : live.status === "stalled"
+                    ? `Con estas cuotas el saldo no baja (${live.labels.join(", ")})`
+                    : "No se puede fijar el plan ahora"),
           };
         }
         await lockPaymentPlan(snapshotAllocationsForLock(live));

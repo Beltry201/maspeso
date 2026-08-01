@@ -1,4 +1,4 @@
-import type { Debt } from "@/lib/types";
+import type { Debt, PaymentStrategy } from "@/lib/types";
 
 /**
  * Fecha "libre de deudas" (ADR 004, amarre 2).
@@ -39,9 +39,43 @@ const MAX_MONTHS = 600;
  */
 export function paysInFull(note: string | null): boolean {
   if (!note) return false;
-  return /pag[ao]r?\s+(?:el\s+|al\s+)?(?:total|100\s*%|completo)|la\s+dej[ao]\s+en\s+0|transactor/i.test(
+  return /pag[ao]r?\s+(?:el\s+|al\s+)?(?:total|100\s*%|completo)|pag[ao]\s+completa|siempre\s+la\s+pag[ao]\s+completa|la\s+dej[ao]\s+en\s+0|transactor/i.test(
     note,
   );
+}
+
+/**
+ * Transactor: nota "paga el total", paymentStrategy full, o tarjeta con
+ * pago mínimo $0 declarado (extracto) — se liquida con el próximo pago.
+ */
+export function isDebtTransactor(
+  debt: Pick<Debt, "interestNote" | "instrumentId" | "kind" | "minPaymentMinor">,
+  strategies: Record<string, PaymentStrategy | null> = {},
+): boolean {
+  if (paysInFull(debt.interestNote)) return true;
+  if (debt.instrumentId && strategies[debt.instrumentId] === "full") {
+    return true;
+  }
+  if (debt.kind === "credit_card" && debt.minPaymentMinor === 0) return true;
+  return false;
+}
+
+/**
+ * Si ya era transactor y llega una tasa usable sin marca de pago total,
+ * conserva ambas en la nota (la tasa no debe borrar el hábito).
+ */
+export function mergeInterestNote(
+  current: string | null,
+  incoming: string | null,
+): string | null {
+  if (incoming == null) return null;
+  const next = incoming.trim();
+  if (!next) return null;
+  if (paysInFull(next)) return next;
+  if (paysInFull(current) && parseMonthlyRate(next) != null) {
+    return `${next} · paga el total cada mes`;
+  }
+  return next;
 }
 
 /**
@@ -203,17 +237,18 @@ export function monthsToPayoff(
 export function projectDebtFree(
   debts: Debt[],
   now: Date = new Date(),
+  strategies: Record<string, PaymentStrategy | null> = {},
 ): DebtFreeProjection {
   const open = debts.filter((d) => !d.archivedAt && d.balanceMinor > 0);
   if (open.length === 0) return { status: "no_debts" };
 
   const missing: DebtFreeMissing[] = [];
   for (const d of open) {
-    if (paysInFull(d.interestNote)) continue;
+    if (isDebtTransactor(d, strategies)) continue;
     const needs: DebtFreeNeed[] = [];
-    if (d.minPaymentMinor == null || d.minPaymentMinor <= 0)
-      needs.push("cuota");
-    if (parseMonthlyRate(d.interestNote) == null) needs.push("tasa");
+    // null = desconocida. 0 es un valor declarado (pago mínimo $0 / sin cuota fija).
+    if (d.minPaymentMinor == null) needs.push("cuota");
+    if (!hasUsableInterestNote(d.interestNote)) needs.push("tasa");
     if (needs.length > 0) missing.push({ id: d.id, label: d.label, needs });
   }
   if (missing.length > 0) return { status: "incomplete", missing };
@@ -221,13 +256,19 @@ export function projectDebtFree(
   const stalled: string[] = [];
   const perDebt: Array<{ id: string; label: string; months: number }> = [];
   for (const d of open) {
-    if (paysInFull(d.interestNote)) {
+    if (isDebtTransactor(d, strategies)) {
       perDebt.push({ id: d.id, label: d.label, months: 1 });
+      continue;
+    }
+    // Cuota 0 sin ser transactor: el saldo no baja con tasa > 0.
+    const payment = d.minPaymentMinor ?? 0;
+    if (payment <= 0) {
+      stalled.push(d.label);
       continue;
     }
     const months = monthsToPayoff(
       d.balanceMinor,
-      d.minPaymentMinor!,
+      payment,
       parseMonthlyRate(d.interestNote)!,
     );
     if (months === "never") stalled.push(d.label);

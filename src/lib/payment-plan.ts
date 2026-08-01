@@ -4,6 +4,7 @@
  */
 import {
   formatDebtFreeMonth,
+  isDebtTransactor,
   monthsToPayoff,
   parseMonthlyRate,
   paysInFull,
@@ -140,9 +141,7 @@ function isTransactor(
   debt: Debt,
   strategies: Record<string, PaymentStrategy | null>,
 ): boolean {
-  if (paysInFull(debt.interestNote)) return true;
-  if (debt.instrumentId) return strategies[debt.instrumentId] === "full";
-  return false;
+  return isDebtTransactor(debt, strategies);
 }
 
 function basePayment(
@@ -470,7 +469,7 @@ function fixedNeedsRecalc(
     const base = basePayment(d, strategies);
     if (base > locked) return true;
   }
-  const pace = projectDebtFree(debts);
+  const pace = projectDebtFree(debts, new Date(), strategies);
   return pace.status === "incomplete";
 }
 
@@ -498,7 +497,7 @@ export function computePaymentPlan(
     return { status: "no_income", mode };
   }
 
-  const pace = projectDebtFree(open, now);
+  const pace = projectDebtFree(open, now, strategies);
   if (pace.status === "incomplete") {
     return { status: "incomplete", mode, missing: pace.missing };
   }

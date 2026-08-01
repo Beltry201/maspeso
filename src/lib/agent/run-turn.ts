@@ -92,7 +92,14 @@ export async function runAgentTurn(input: {
   const profile = await loadProfile().catch(() => null);
 
   // Turno actual: texto + texto extraído de adjuntos; fotos/escaneados como imagen.
-  const turnText = input.userText + attachmentsAsText(attachments);
+  const confirmNudge =
+    /^(sí|si|ok|okay|dale|confirmo|listo|yes|de acuerdo|aplicar)$/i.test(
+      input.userText.trim(),
+    )
+      ? "\n\n[Sistema: el usuario confirma. Si acordaron un cambio al ledger y aún no hay chip Aplicar, LLAMA proposeChange ahora con la mutación concreta. No digas «Toca Aplicar» sin haber propuesto el cambio en este turno.]"
+      : "";
+  const turnText =
+    input.userText + attachmentsAsText(attachments) + confirmNudge;
   const images = attachments.flatMap((a) => a.images ?? []);
   const turnContent: string | ContentPart[] =
     images.length > 0
@@ -140,6 +147,26 @@ export async function runAgentTurn(input: {
       const rawContent =
         typeof message.content === "string" ? message.content : "";
       let text = (rawContent || streamedText).trim();
+
+      // Prometió chip Aplicar sin encolar mutación → un round más con corrección.
+      const promisedApply =
+        pendingChanges.length === 0 &&
+        createdRecIds.length === 0 &&
+        /toca\s+aplicar|cambio\s+propuesto|para\s+guardar|¿(?:me\s+)?aplic(?:o|amos)\??|quieres\s+que\s+(?:lo\s+)?(?:aplique|actualice)/i.test(
+          text,
+        );
+      if (promisedApply && rounds < MAX_TOOL_ROUNDS) {
+        history.push({ role: "assistant", content: text });
+        history.push({
+          role: "user",
+          content:
+            "[sistema interno] Prometiste un chip Aplicar o pediste confirmación de un cambio, pero NO llamaste proposeChange en este turno. Llama proposeChange YA con la mutación exacta. Sin esa tool el usuario no ve la cajita Aplicar. No vuelvas a decir 'Toca Aplicar' sin tool.",
+        });
+        input.handlers?.onAssistantDelta?.("");
+        input.handlers?.onStatus?.("tools");
+        continue;
+      }
+
       if (!text && pendingChanges.length > 0) {
         text =
           pendingChanges.length === 1
