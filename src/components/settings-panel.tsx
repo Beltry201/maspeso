@@ -50,9 +50,15 @@ import { LLM_KEY_LINKS } from "@/lib/chat-blocks";
 import { getAppVersion } from "@/lib/app-version";
 import { factoryReset } from "@/lib/factory-reset";
 import {
+  formatReleaseDate,
+  notesForVersion,
+  recentReleaseNotes,
+} from "@/lib/release-notes";
+import {
   checkForAppUpdate,
   downloadAndInstallUpdate,
 } from "@/lib/updater";
+import type { Update } from "@tauri-apps/plugin-updater";
 import { loadProfile, updateProfilePersona } from "@/lib/ledger";
 import {
   loadThemePreference,
@@ -199,6 +205,8 @@ function GeneralSection() {
   const [version, setVersion] = useState<string>("…");
   const [updateStatus, setUpdateStatus] = useState<string | null>(null);
   const [updateBusy, setUpdateBusy] = useState(false);
+  const [pendingUpdate, setPendingUpdate] = useState<Update | null>(null);
+  const [pendingVersion, setPendingVersion] = useState<string | null>(null);
 
   useEffect(() => {
     void getAppVersion().then(setVersion);
@@ -207,6 +215,8 @@ function GeneralSection() {
   async function handleCheckUpdate() {
     setUpdateBusy(true);
     setUpdateStatus(null);
+    setPendingUpdate(null);
+    setPendingVersion(null);
     const result = await checkForAppUpdate();
     if (result.status === "unavailable") {
       setUpdateStatus("Solo disponible en la app de escritorio.");
@@ -223,13 +233,28 @@ function GeneralSection() {
       setUpdateBusy(false);
       return;
     }
-    setUpdateStatus(`Descargando ${result.version}…`);
-    const installed = await downloadAndInstallUpdate(result.update);
+    // Mostrar notas antes de instalar (no descargar a ciegas).
+    setPendingUpdate(result.update);
+    setPendingVersion(result.version);
+    setUpdateStatus(`Hay una versión nueva: ${result.version}.`);
+    setUpdateBusy(false);
+  }
+
+  async function handleInstallPending() {
+    if (!pendingUpdate || !pendingVersion) return;
+    setUpdateBusy(true);
+    setUpdateStatus(`Descargando ${pendingVersion}…`);
+    const installed = await downloadAndInstallUpdate(pendingUpdate);
     if (installed.status === "error") {
       setUpdateStatus(installed.message);
       setUpdateBusy(false);
     }
   }
+
+  const notes = recentReleaseNotes(6);
+  const pendingNotes = pendingVersion
+    ? notesForVersion(pendingVersion)
+    : null;
 
   return (
     <div className="flex flex-col gap-6">
@@ -285,13 +310,92 @@ function GeneralSection() {
               Buscar actualización
             </span>
             <span className="col-start-1 row-start-1">
-              {updateBusy ? "Buscando…" : "Buscar actualización"}
+              {updateBusy && !pendingUpdate ? "Buscando…" : "Buscar actualización"}
             </span>
           </span>
         </Button>
         {updateStatus ? (
           <p className="text-xs text-muted-foreground">{updateStatus}</p>
         ) : null}
+        {pendingUpdate && pendingVersion ? (
+          <div className="flex flex-col gap-2 rounded-md border border-border bg-card/40 p-3">
+            <p className="text-xs font-medium text-foreground">
+              Novedades de {pendingVersion}
+            </p>
+            {pendingNotes ? (
+              <ul className="list-disc space-y-1 pl-4 text-xs text-muted-foreground">
+                {pendingNotes.highlights.map((h) => (
+                  <li key={h}>{h}</li>
+                ))}
+              </ul>
+            ) : pendingUpdate.body ? (
+              <p className="whitespace-pre-wrap text-xs text-muted-foreground">
+                {pendingUpdate.body.slice(0, 480)}
+              </p>
+            ) : (
+              <p className="text-xs text-muted-foreground">
+                Se actualiza en esta instalación. Tus datos se quedan en la
+                máquina.
+              </p>
+            )}
+            <div className="flex flex-wrap gap-2 pt-1">
+              <Button
+                type="button"
+                size="sm"
+                disabled={updateBusy}
+                onClick={() => void handleInstallPending()}
+              >
+                {updateBusy ? "Actualizando…" : "Instalar y reiniciar"}
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                disabled={updateBusy}
+                onClick={() => {
+                  setPendingUpdate(null);
+                  setPendingVersion(null);
+                  setUpdateStatus(null);
+                }}
+              >
+                Después
+              </Button>
+            </div>
+          </div>
+        ) : null}
+      </div>
+
+      <div className="flex flex-col gap-3 border-t border-border pt-4">
+        <div className="flex flex-col gap-1">
+          <Label className="text-xs">Novedades</Label>
+          <p className="text-xs text-muted-foreground">
+            Qué se añadió o corrigió en cada versión.
+          </p>
+        </div>
+        <ul className="flex flex-col gap-4">
+          {notes.map((n) => (
+            <li key={n.version} className="flex flex-col gap-1.5">
+              <div className="flex items-baseline gap-2">
+                <span className="font-mono text-sm text-foreground">
+                  {n.version}
+                </span>
+                <span className="text-xs text-muted-foreground">
+                  {formatReleaseDate(n.date)}
+                </span>
+                {version === n.version ? (
+                  <span className="text-[10px] uppercase tracking-wide text-primary">
+                    actual
+                  </span>
+                ) : null}
+              </div>
+              <ul className="list-disc space-y-1 pl-4 text-xs text-muted-foreground">
+                {n.highlights.map((h) => (
+                  <li key={h}>{h}</li>
+                ))}
+              </ul>
+            </li>
+          ))}
+        </ul>
       </div>
     </div>
   );
@@ -936,7 +1040,19 @@ function AnalyticsExportSection() {
           type="button"
           size="sm"
           variant="outline"
-          onClick={() => void openDiagnosticsExportsFolder()}
+          disabled={busy}
+          onClick={() => {
+            setStatus(null);
+            void openDiagnosticsExportsFolder()
+              .then(() => setStatus("Carpeta abierta."))
+              .catch((err: unknown) =>
+                setStatus(
+                  err instanceof Error
+                    ? err.message
+                    : "No pude abrir la carpeta de exports.",
+                ),
+              );
+          }}
         >
           Abrir carpeta
         </Button>

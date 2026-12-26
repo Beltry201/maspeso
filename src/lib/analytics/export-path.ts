@@ -1,6 +1,6 @@
 import { appDataDir, join } from "@tauri-apps/api/path";
 import { BaseDirectory, exists, mkdir } from "@tauri-apps/plugin-fs";
-import { openPath } from "@tauri-apps/plugin-opener";
+import { openPath, revealItemInDir } from "@tauri-apps/plugin-opener";
 
 export const EXPORTS_REL_DIR = "analytics/exports";
 
@@ -21,5 +21,9 @@ export async function getExportsDirAbsolute(): Promise<string> {
 export async function openExportsFolder(): Promise<void> {
   await ensureExportsDir();
   const abs = await getExportsDirAbsolute();
-  await openPath(abs);
+  try {
+    await revealItemInDir(abs);
+  } catch {
+    await openPath(abs);
+  }
 }

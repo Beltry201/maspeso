@@ -1,6 +1,6 @@
 import { appDataDir, join } from "@tauri-apps/api/path";
 import { BaseDirectory, exists, mkdir } from "@tauri-apps/plugin-fs";
-import { openPath } from "@tauri-apps/plugin-opener";
+import { openPath, revealItemInDir } from "@tauri-apps/plugin-opener";
 
 export const DIAGNOSTICS_DIR = "diagnostics";
 export const LOG_REL_PATH = `${DIAGNOSTICS_DIR}/log.jsonl`;
@@ -29,8 +29,15 @@ export async function getExportsDirAbsolute(): Promise<string> {
   return join(base, EXPORTS_REL_DIR);
 }
 
+/** Abre la carpeta de exports en el Finder / Explorer. */
 export async function openDiagnosticsExportsFolder(): Promise<void> {
   await ensureExportsDir();
   const abs = await getExportsDirAbsolute();
-  await openPath(abs);
+  try {
+    // Preferido: revelar en el explorador del sistema.
+    await revealItemInDir(abs);
+  } catch {
+    // Fallback: abrir el path como carpeta (mismo permiso opener).
+    await openPath(abs);
+  }
 }

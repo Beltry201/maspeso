@@ -77,6 +77,7 @@ import {
   type Alert,
 } from "@/lib/alerts";
 import { isTauri } from "@tauri-apps/api/core";
+import { notesForVersion } from "@/lib/release-notes";
 import {
   checkForAppUpdate,
   downloadAndInstallUpdate,
@@ -660,12 +661,40 @@ export default function App() {
               Hay una versión nueva
               {updateVersion ? ` (${updateVersion})` : ""}
             </AlertDialogTitle>
-            <AlertDialogDescription>
-              Se actualiza en esta instalación. Tus datos se quedan en la
-              máquina. ¿Actualizar ahora?
-              {updateError ? (
-                <span className="mt-2 block text-destructive">{updateError}</span>
-              ) : null}
+            <AlertDialogDescription asChild>
+              <div className="space-y-2 text-sm text-muted-foreground">
+                {(() => {
+                  const notes = updateVersion
+                    ? notesForVersion(updateVersion)
+                    : null;
+                  if (notes) {
+                    return (
+                      <ul className="list-disc space-y-1 pl-4 text-left">
+                        {notes.highlights.map((h) => (
+                          <li key={h}>{h}</li>
+                        ))}
+                      </ul>
+                    );
+                  }
+                  if (pendingUpdate?.body) {
+                    return (
+                      <p className="whitespace-pre-wrap text-left">
+                        {pendingUpdate.body.slice(0, 480)}
+                      </p>
+                    );
+                  }
+                  return (
+                    <p>
+                      Se actualiza en esta instalación. Tus datos se quedan en
+                      la máquina.
+                    </p>
+                  );
+                })()}
+                <p>¿Actualizar ahora?</p>
+                {updateError ? (
+                  <p className="text-destructive">{updateError}</p>
+                ) : null}
+              </div>
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
