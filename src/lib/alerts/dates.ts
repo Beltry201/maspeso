@@ -5,6 +5,18 @@
 
 const TIMEZONE = "America/Bogota";
 
+// Crear un formateador es lo caro; se arma una vez y se reutiliza.
+const DATE_FORMAT = new Intl.DateTimeFormat("en-CA", { timeZone: TIMEZONE });
+const PARTS_FORMAT = new Intl.DateTimeFormat("en-US", {
+  timeZone: TIMEZONE,
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  hour12: false,
+});
+
 export type PaymentOffset = "t3" | "t1" | "t0";
 
 const OFFSET_DAYS: Record<PaymentOffset, number> = {
@@ -15,7 +27,7 @@ const OFFSET_DAYS: Record<PaymentOffset, number> = {
 
 /** YYYY-MM-DD en zona Bogotá para un Instant. */
 export function bogotaDateIso(now: Date = new Date()): string {
-  return new Intl.DateTimeFormat("en-CA", { timeZone: TIMEZONE }).format(now);
+  return DATE_FORMAT.format(now);
 }
 
 /** Componentes de fecha/hora en Bogotá. */
@@ -26,17 +38,8 @@ export function bogotaParts(now: Date = new Date()): {
   hour: number;
   minute: number;
 } {
-  const fmt = new Intl.DateTimeFormat("en-US", {
-    timeZone: TIMEZONE,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  });
   const parts = Object.fromEntries(
-    fmt.formatToParts(now).map((p) => [p.type, p.value]),
+    PARTS_FORMAT.formatToParts(now).map((p) => [p.type, p.value]),
   );
   return {
     year: Number(parts.year),

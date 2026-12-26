@@ -58,16 +58,18 @@ export function extractMovementWhen(
   return datePart;
 }
 
+const SHORT_DATE = new Intl.DateTimeFormat("es-CO", {
+  day: "numeric",
+  month: "short",
+});
+
 /** Formato corto es-CO: "25 de jul. · 10:52" (hora solo si viene en el ISO). */
 export function formatMovementWhen(iso: string): string {
   const datePart = iso.slice(0, 10);
   const [y, m, d] = datePart.split("-").map(Number);
   if (!y || !m || !d) return iso;
 
-  const dateLabel = new Intl.DateTimeFormat("es-CO", {
-    day: "numeric",
-    month: "short",
-  }).format(new Date(y, m - 1, d));
+  const dateLabel = SHORT_DATE.format(new Date(y, m - 1, d));
 
   const timeMatch = iso.match(/[T ](\d{2}):(\d{2})/);
   if (timeMatch) {

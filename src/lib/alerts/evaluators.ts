@@ -10,7 +10,8 @@ import {
 } from "./dates";
 import { dueDayFromNextCharge } from "./materialize";
 import { upsertActiveAlert } from "./store";
-import type { NotificationPrefs } from "./types";
+import type { UpsertAlertInput } from "./sync-plan";
+import type { Alert, NotificationPrefs } from "./types";
 
 const STALE_DAYS = 30;
 
@@ -29,10 +30,10 @@ export async function upsertInterceptPendingAlert(input: {
   amountMinor: number;
   currency: Currency;
   bankHint?: string;
-}): Promise<void> {
+}): Promise<Alert> {
   const money = formatMoney(input.amountMinor, input.currency);
   const who = input.bankHint ?? "Banco";
-  await upsertActiveAlert({
+  const { alert } = await upsertActiveAlert({
     kind: "intercept_pending",
     priority: "high",
     title: `${who}: ${money}`,
@@ -48,15 +49,18 @@ export async function upsertInterceptPendingAlert(input: {
       seed: null,
     },
   });
+  return alert;
 }
 
-export async function evaluateBalanceStale(opts: {
+/** Saldos sin tocar hace más de un mes: una alerta por cuenta y semana. */
+export function buildBalanceStaleAlerts(opts: {
   instruments: Instrument[];
   todayYmd?: string;
-}): Promise<number> {
+}): UpsertAlertInput[] {
   const today = opts.todayYmd ?? bogotaDateIso();
   const week = isoWeekKey(today);
-  let n = 0;
+  const firesAt = new Date().toISOString();
+  const alerts: UpsertAlertInput[] = [];
   for (const inst of opts.instruments) {
     if (inst.kind === "credit") continue;
     const updated = inst.balanceUpdatedAt?.slice(0, 10) ?? null;
@@ -67,7 +71,7 @@ export async function evaluateBalanceStale(opts: {
       // sin saldo nunca declarado: la Foto ya lo pide; no spamear OS
       continue;
     }
-    const { created } = await upsertActiveAlert({
+    alerts.push({
       kind: "balance_stale",
       priority: "low",
       title: `Saldo de ${inst.label}`,
@@ -76,7 +80,8 @@ export async function evaluateBalanceStale(opts: {
           ? "Hace tiempo que no lo actualizas"
           : `Última vez hace más de un mes`,
       dedupeKey: `balance_stale:${inst.id}:${week}`,
-      firesAt: new Date().toISOString(),
+      firesAt,
+      keepFiresAt: true,
       payload: {
         route: "liquidez",
         instrumentId: inst.id,
@@ -84,9 +89,8 @@ export async function evaluateBalanceStale(opts: {
         seed: `Actualiza el saldo de ${inst.label}`,
       },
     });
-    if (created) n += 1;
   }
-  return n;
+  return alerts;
 }
 
 export async function evaluateBalanceConfirm(opts: {
@@ -119,7 +123,7 @@ export async function evaluateBalanceConfirm(opts: {
   });
 }
 
-export async function materializeObligationDigest(opts: {
+export function buildObligationDigest(opts: {
   debts: Debt[];
   subscriptions: Subscription[];
   prefs: NotificationPrefs;
@@ -129,8 +133,8 @@ export async function materializeObligationDigest(opts: {
     count: number;
     totalLabel: string;
   };
-}): Promise<void> {
-  if (!opts.prefs.digestWeekly) return;
+}): UpsertAlertInput[] {
+  if (!opts.prefs.digestWeekly) return [];
   const today = opts.todayYmd ?? bogotaDateIso();
   const week = isoWeekKey(today);
   const mon = mondayOfWeek(today);
@@ -141,23 +145,25 @@ export async function materializeObligationDigest(opts: {
     mon,
     sun,
   );
-  if (count === 0) return;
+  if (count === 0) return [];
 
   // Fires Monday 09:00; if we're past Monday this week, fire now (catch-up in-app)
   const firesAt = firesAtIso(mon, "t0", opts.prefs.paymentHour);
-  await upsertActiveAlert({
-    kind: "obligation_digest",
-    priority: "normal",
-    title: `Esta semana: ${count} pago${count === 1 ? "" : "s"}`,
-    body: totalLabel,
-    dedupeKey: `obligation_digest:${week}`,
-    firesAt,
-    expiresAt: `${sun}T23:59:59-05:00`,
-    payload: {
-      route: "obligaciones",
-      seed: "Muéstrame los pagos de esta semana",
+  return [
+    {
+      kind: "obligation_digest",
+      priority: "normal",
+      title: `Esta semana: ${count} pago${count === 1 ? "" : "s"}`,
+      body: totalLabel,
+      dedupeKey: `obligation_digest:${week}`,
+      firesAt,
+      expiresAt: `${sun}T23:59:59-05:00`,
+      payload: {
+        route: "obligaciones",
+        seed: "Muéstrame los pagos de esta semana",
+      },
     },
-  });
+  ];
 }
 
 export function subscriptionDueDay(sub: Subscription): number | null {

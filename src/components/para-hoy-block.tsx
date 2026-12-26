@@ -1,5 +1,6 @@
-import { Bell, X } from "lucide-react";
+import { Bell, ChevronRight, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
+import { ShowMoreButton } from "@/components/show-more-button";
 import { Button } from "@/components/ui/button";
 import {
   actOnAlert,
@@ -15,12 +16,16 @@ type Props = {
   onOpen: (alert: Alert) => void;
 };
 
+const ROWS_STEP = 6;
+
 /**
- * Cola durable "Para hoy" — distinta del briefing LLM.
+ * Cola durable "Para hoy" — distinta del briefing LLM. Los movimientos del
+ * correo van en una sola fila para no tapar los pagos del día.
  */
 export function ParaHoyBlock({ epoch, onOpen }: Props) {
   const [alerts, setAlerts] = useState<Alert[]>([]);
   const [collapsed, setCollapsed] = useState(false);
+  const [limit, setLimit] = useState(ROWS_STEP);
 
   const refresh = useCallback(async () => {
     try {
@@ -37,6 +42,13 @@ export function ParaHoyBlock({ epoch, onOpen }: Props) {
 
   if (alerts.length === 0) return null;
 
+  const intercepts = alerts.filter((a) => a.kind === "intercept_pending");
+  const grouped = intercepts.length > 1;
+  const rows = grouped
+    ? alerts.filter((a) => a.kind !== "intercept_pending")
+    : alerts;
+  const visible = rows.slice(0, limit);
+
   return (
     <div className="rounded-lg border border-border/80 bg-card/40">
       <button
@@ -49,7 +61,7 @@ export function ParaHoyBlock({ epoch, onOpen }: Props) {
           Para hoy
         </span>
         <span className="tabular text-xs text-muted-foreground">
-          {alerts.length}
+          {rows.length + (grouped ? 1 : 0)}
         </span>
         <span className="ml-auto text-xs text-muted-foreground">
           {collapsed ? "Mostrar" : "Ocultar"}
@@ -58,7 +70,24 @@ export function ParaHoyBlock({ epoch, onOpen }: Props) {
 
       {!collapsed && (
         <ul className="border-t border-border/60 divide-y divide-border/60">
-          {alerts.map((a) => (
+          {grouped && (
+            <li>
+              <button
+                type="button"
+                className="flex w-full items-center gap-2 px-3 py-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-sm"
+                onClick={() => onOpen(intercepts[0])}
+              >
+                <span className="min-w-0 flex-1 text-sm font-medium text-foreground leading-snug">
+                  {intercepts.length} movimientos por confirmar
+                </span>
+                <ChevronRight
+                  className="size-3.5 shrink-0 text-muted-foreground"
+                  aria-hidden
+                />
+              </button>
+            </li>
+          )}
+          {visible.map((a) => (
             <li
               key={a.id}
               className={cn(
@@ -97,6 +126,14 @@ export function ParaHoyBlock({ epoch, onOpen }: Props) {
               </Button>
             </li>
           ))}
+          {rows.length > visible.length && (
+            <li>
+              <ShowMoreButton
+                remaining={rows.length - visible.length}
+                onClick={() => setLimit((n) => n + ROWS_STEP)}
+              />
+            </li>
+          )}
         </ul>
       )}
     </div>

@@ -1104,7 +1104,7 @@ export async function executeTool(
         typeof args.expression === "string" ? args.expression.trim() : "";
       if (!expression) return { ok: false, error: "expression es obligatoria" };
       try {
-        return { ok: true, data: calculate(expression) };
+        return { ok: true, data: await calculate(expression) };
       } catch (err) {
         return {
           ok: false,

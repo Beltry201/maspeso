@@ -406,12 +406,17 @@ function buildLocalBriefing(
   };
 }
 
+/** Una sola generación por versión del ledger, aunque la pidan varias veces. */
+const generating = new Map<string, Promise<FotoBriefing>>();
+
 /**
  * Devuelve el briefing vigente: cache si el ledger no cambió y no venció el TTL;
- * si no, genera con LLM (y cachea) o cae al fallback local.
+ * si no, genera con LLM (y cachea) o cae al fallback local. `onStale` recibe el
+ * anterior mientras llega el nuevo, para no dejar la Foto esperando al modelo.
  */
 export async function ensureFotoBriefing(opts?: {
   force?: boolean;
+  onStale?: (cached: FotoBriefing) => void;
 }): Promise<FotoBriefing> {
   const [snap, cashflow] = await Promise.all([
     loadLedgerSnapshot(),
@@ -429,12 +434,29 @@ export async function ensureFotoBriefing(opts?: {
     ) {
       return cached;
     }
+    if (cached) opts?.onStale?.(cached);
   }
 
   if (!picture.hasAnyData) {
     return buildLocalBriefing(picture, snap, epoch);
   }
 
+  let work = generating.get(epoch);
+  if (!work) {
+    work = generateBriefing(picture, snap, cashflow, epoch).finally(() =>
+      generating.delete(epoch),
+    );
+    generating.set(epoch, work);
+  }
+  return work;
+}
+
+async function generateBriefing(
+  picture: MoneyPicture,
+  snap: Snapshot,
+  cashflow: CashflowSnapshot,
+  epoch: string,
+): Promise<FotoBriefing> {
   try {
     const raw = await jsonCompletion({
       system: BRIEFING_SYSTEM,

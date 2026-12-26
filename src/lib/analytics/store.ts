@@ -1,5 +1,6 @@
 import { getDb } from "@/lib/db";
 import { newId } from "@/lib/ids";
+import { chunk, valuesPlaceholders } from "@/lib/sql-batch";
 import {
   sanitizeProps,
   type EventProps,
@@ -62,46 +63,45 @@ export async function closeSessionRow(
   );
 }
 
-export async function touchSessionRow(
+/** Última actividad y clics acumulados desde el guardado anterior. */
+export async function recordActivity(
   sessionId: string,
   at: string,
+  clicks: number,
 ): Promise<void> {
-  const db = await getDb();
-  await db.execute(
-    `UPDATE analytics_session SET last_active_at = $1 WHERE id = $2 AND ended_at IS NULL`,
-    [at, sessionId],
-  );
-}
-
-export async function bumpClickCount(sessionId: string): Promise<void> {
   const db = await getDb();
   await db.execute(
     `UPDATE analytics_session
-     SET click_count = click_count + 1
-     WHERE id = $1 AND ended_at IS NULL`,
-    [sessionId],
+     SET last_active_at = $1, click_count = click_count + $2
+     WHERE id = $3 AND ended_at IS NULL`,
+    [at, clicks, sessionId],
   );
 }
 
-export async function insertEventRow(
+export type NewEvent = {
+  ts: string;
+  name: string;
+  props?: Record<string, unknown> | null;
+};
+
+export async function insertEventRows(
   sessionId: string,
-  name: string,
-  props?: Record<string, unknown> | null,
-  ts?: string,
+  events: NewEvent[],
 ): Promise<void> {
   const db = await getDb();
-  const clean = sanitizeProps(props);
-  await db.execute(
-    `INSERT INTO analytics_event (id, session_id, ts, name, props_json)
-     VALUES ($1, $2, $3, $4, $5)`,
-    [
-      newId(),
-      sessionId,
-      ts ?? new Date().toISOString(),
-      name,
-      JSON.stringify(clean),
-    ],
-  );
+  for (const part of chunk(events, 100)) {
+    await db.execute(
+      `INSERT INTO analytics_event (id, session_id, ts, name, props_json)
+       VALUES ${valuesPlaceholders(part.length, 5)}`,
+      part.flatMap((e) => [
+        newId(),
+        sessionId,
+        e.ts,
+        e.name,
+        JSON.stringify(sanitizeProps(e.props)),
+      ]),
+    );
+  }
 }
 
 export async function listAllSessions(): Promise<SessionRow[]> {

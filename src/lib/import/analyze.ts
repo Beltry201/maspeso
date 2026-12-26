@@ -1,5 +1,6 @@
 import { jsonCompletion } from "../agent/json-completion";
-import { nowDescription, todayIso } from "../agent/environment";
+import { nowDescription } from "../agent/environment";
+import { todayIso } from "../today";
 import { listActiveSubscriptions } from "../ledger";
 import { newId } from "../ids";
 import type {

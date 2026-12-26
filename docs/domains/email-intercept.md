@@ -203,6 +203,9 @@ sequenceDiagram
 ```
 
 - Poll: cada `poll_interval_sec` con app activa; al abrir app; manual "Sincronizar ahora".
+- En segundo plano siempre: ningún comando Tauri que toque red, Keychain o notificaciones corre en el hilo de la ventana (`async` + `spawn_blocking`), y toda conexión tiene timeout.
+- Buzón en solo lectura (`EXAMINE` + `BODY.PEEK`): Maspeso no marca correos como leídos.
+- Por lotes: primero remitente/asunto; el cuerpo solo de correos que mencionan un banco soportado. `last_uid` avanza con cada lote, así cerrar la app a mitad no obliga a repetir.
 - Background agresivo (app cerrada): fase **N3** de [notifications](./notifications.md) / [ADR 006](../decisions/006-local-notifications.md) — LaunchAgent opt-in; no bloquea N1.
 - Dev shortcut: drop `.eml` en `AppData/email-inbox/` → mismo pipeline sin IMAP.
 

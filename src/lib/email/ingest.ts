@@ -3,6 +3,7 @@ import { movementDedupeKey } from "./dedupe";
 import { parseBankEmail } from "./parsers";
 import { resolveInstrumentForAlert } from "./resolve-instrument";
 import { newId } from "../ids";
+import type { Alert } from "../alerts";
 import type { InterceptProposalStatus } from "../types";
 
 export type IngestResult = {
@@ -10,6 +11,8 @@ export type IngestResult = {
   proposalId: string | null;
   status: "parsed" | "ignored" | "failed" | "duplicate";
   message: string;
+  /** Alerta creada; quien llama la entrega junto con las demás del lote. */
+  alert?: Alert;
 };
 
 async function ledgerHasDedupeKey(dedupeKey: string): Promise<boolean> {
@@ -183,12 +186,9 @@ export async function ingestEmailMessage(input: {
     ],
   );
 
+  let alert: Alert | undefined;
   try {
-    const {
-      upsertInterceptPendingAlert,
-      deliverAlertNow,
-      listActiveAlerts,
-    } = await import("../alerts");
+    const { upsertInterceptPendingAlert } = await import("../alerts");
     const bankHint = movement.parserKey?.includes("nequi")
       ? "Nequi"
       : movement.parserKey?.includes("bancolombia")
@@ -196,18 +196,13 @@ export async function ingestEmailMessage(input: {
         : movement.parserKey?.includes("ontop")
           ? "Ontop"
           : undefined;
-    await upsertInterceptPendingAlert({
+    alert = await upsertInterceptPendingAlert({
       proposalId,
       label: movement.label,
       amountMinor: movement.amountMinor,
       currency: movement.currency,
       bankHint,
     });
-    const active = await listActiveAlerts();
-    const created = active.find(
-      (a) => a.dedupeKey === `intercept_pending:${proposalId}`,
-    );
-    if (created) await deliverAlertNow(created);
   } catch {
     /* alertas no deben tumbar el ingest */
   }
@@ -217,6 +212,7 @@ export async function ingestEmailMessage(input: {
     proposalId,
     status: "parsed",
     message: "Movimiento listo para confirmar.",
+    alert,
   };
 }
 

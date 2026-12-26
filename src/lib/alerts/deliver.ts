@@ -8,9 +8,10 @@ import { decideDelivery } from "./policy";
 import { loadNotificationPrefs } from "./prefs";
 import {
   countOsDeliveriesToday,
-  hasDelivery,
-  listDueActiveAlerts,
-  recordDelivery,
+  dueAlerts,
+  listActiveAlerts,
+  listActiveDeliveries,
+  recordDeliveries,
 } from "./store";
 import type { Alert } from "./types";
 
@@ -40,7 +41,7 @@ export type SendOsResult = {
  * el plugin oficial traga fallos de show().
  */
 export async function sendOsNotification(
-  alert: Alert,
+  alert: Pick<Alert, "title" | "body">,
 ): Promise<SendOsResult> {
   if (!isTauri()) {
     return { ok: false, error: "Solo disponible en la app de escritorio." };
@@ -76,61 +77,88 @@ export type DeliverResult = {
 export async function deliverDueAlerts(
   now: Date = new Date(),
 ): Promise<DeliverResult> {
+  return deliver(dueAlerts(await listActiveAlerts(), now), {
+    now,
+    skipOsCatchUp: true,
+  });
+}
+
+/** Entrega inmediata de alertas recién creadas (movimientos del correo). */
+export async function deliverAlertsNow(alerts: Alert[]): Promise<void> {
+  await deliver(alerts, { now: new Date(), skipOsCatchUp: false });
+}
+
+type OsNotification = { title: string; body: string; alertIds: string[] };
+
+/** Varios movimientos del correo a la vez salen como una sola notificación. */
+export function groupOsNotifications(
+  alerts: Alert[],
+  coalesceIntercepts: boolean,
+): OsNotification[] {
+  const single = (a: Alert): OsNotification => ({
+    title: a.title,
+    body: a.body,
+    alertIds: [a.id],
+  });
+  const intercepts = alerts.filter((a) => a.kind === "intercept_pending");
+  if (!coalesceIntercepts || intercepts.length < 2) return alerts.map(single);
+  return [
+    ...alerts.filter((a) => a.kind !== "intercept_pending").map(single),
+    {
+      title: `${intercepts.length} movimientos por confirmar`,
+      body: "Llegaron de tu correo. Revísalos en Movimiento.",
+      alertIds: intercepts.map((a) => a.id),
+    },
+  ];
+}
+
+async function deliver(
+  alerts: Alert[],
+  opts: { now: Date; skipOsCatchUp: boolean },
+): Promise<DeliverResult> {
+  if (alerts.length === 0) return { inAppIds: [], osIds: [] };
+
   const prefs = loadNotificationPrefs();
-  const today = bogotaDateIso(now);
-  const due = await listDueActiveAlerts(now);
-  let osToday = await countOsDeliveriesToday(today);
+  const [delivered, sentToday] = await Promise.all([
+    listActiveDeliveries(),
+    countOsDeliveriesToday(bogotaDateIso(opts.now)),
+  ]);
+
   const inAppIds: string[] = [];
-  const osIds: string[] = [];
-
-  for (const alert of due) {
-    const alreadyOs = await hasDelivery(alert.id, "os");
-    const alreadyInApp = await hasDelivery(alert.id, "in_app");
+  const forOs: Alert[] = [];
+  for (const alert of alerts) {
+    const channels = delivered.get(alert.id);
     const decision = decideDelivery(alert, prefs, {
-      now,
-      osDeliveredToday: osToday,
-      alreadyDeliveredOs: alreadyOs,
-      alreadyDeliveredInApp: alreadyInApp,
-      skipOsCatchUp: true,
+      now: opts.now,
+      osDeliveredToday: sentToday,
+      alreadyDeliveredOs: channels?.has("os") ?? false,
+      alreadyDeliveredInApp: channels?.has("in_app") ?? false,
+      skipOsCatchUp: opts.skipOsCatchUp,
     });
+    if (decision.inApp) inAppIds.push(alert.id);
+    if (decision.os) forOs.push(alert);
+  }
+  await recordDeliveries(
+    inAppIds.map((alertId) => ({ alertId, channel: "in_app" })),
+  );
 
-    if (decision.inApp) {
-      await recordDelivery(alert.id, "in_app");
-      inAppIds.push(alert.id);
-    }
-    if (decision.os) {
-      const result = await sendOsNotification(alert);
-      if (result.ok) {
-        await recordDelivery(alert.id, "os", alert.id);
-        osToday += 1;
-        osIds.push(alert.id);
-      }
-    }
+  const osIds: string[] = [];
+  let remaining = prefs.maxOsPerDay - sentToday;
+  for (const n of groupOsNotifications(forOs, prefs.coalesceIntercepts)) {
+    if (remaining <= 0) break;
+    const result = await sendOsNotification(n);
+    if (!result.ok) continue;
+    remaining -= 1;
+    osIds.push(...n.alertIds);
+    // Mismo os_id para todo el grupo: cuenta una vez en el tope diario.
+    await recordDeliveries(
+      n.alertIds.map((alertId) => ({
+        alertId,
+        channel: "os",
+        osId: n.alertIds[0],
+      })),
+    );
   }
 
   return { inAppIds, osIds };
-}
-
-/** OS inmediato para una alerta recién creada (intercept), respetando policy. */
-export async function deliverAlertNow(alert: Alert): Promise<void> {
-  const prefs = loadNotificationPrefs();
-  const today = bogotaDateIso();
-  const osToday = await countOsDeliveriesToday(today);
-  const alreadyOs = await hasDelivery(alert.id, "os");
-  const alreadyInApp = await hasDelivery(alert.id, "in_app");
-  const decision = decideDelivery(alert, prefs, {
-    osDeliveredToday: osToday,
-    alreadyDeliveredOs: alreadyOs,
-    alreadyDeliveredInApp: alreadyInApp,
-    skipOsCatchUp: false,
-  });
-  if (decision.inApp && !alreadyInApp) {
-    await recordDelivery(alert.id, "in_app");
-  }
-  if (decision.os) {
-    const result = await sendOsNotification(alert);
-    if (result.ok) {
-      await recordDelivery(alert.id, "os", alert.id);
-    }
-  }
 }

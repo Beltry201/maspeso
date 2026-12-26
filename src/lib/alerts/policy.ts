@@ -1,5 +1,5 @@
 import type { Alert, AlertKind, NotificationPrefs } from "./types";
-import { isInQuietHours } from "./dates";
+import { bogotaDateIso, isInQuietHours } from "./dates";
 
 export type DeliveryDecision = {
   inApp: boolean;
@@ -47,10 +47,7 @@ export function decideDelivery(
 
   if (os && opts.skipOsCatchUp) {
     const firesDay = alert.firesAt.slice(0, 10);
-    const todayParts = new Intl.DateTimeFormat("en-CA", {
-      timeZone: "America/Bogota",
-    }).format(now);
-    if (firesDay < todayParts) {
+    if (firesDay < bogotaDateIso(now)) {
       os = false;
     }
   }

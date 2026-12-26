@@ -8,7 +8,7 @@ import {
   upcomingDueDates,
   type PaymentOffset,
 } from "./dates";
-import { expireStalePaymentAlerts, upsertActiveAlert } from "./store";
+import type { UpsertAlertInput } from "./sync-plan";
 import type { NotificationPrefs } from "./types";
 
 const OFFSET_COPY: Record<
@@ -64,14 +64,14 @@ function moneyLabel(amountMinor: number | null, currency: Currency): string {
 }
 
 /**
- * Materializa ventana T−3/T−1/T0 para una obligación con fecha.
- * Horizonte: mes actual + siguiente.
+ * Ventanas T−3/T−1/T0 que debe tener una obligación con fecha.
+ * Horizonte: mes actual + siguiente. Puro: quien llama sincroniza con la base.
  */
-export async function materializePaymentSchedule(
+export function buildPaymentSchedule(
   target: MaterializeTarget,
   prefs: NotificationPrefs,
   todayYmd: string = bogotaDateIso(),
-): Promise<number> {
+): UpsertAlertInput[] {
   let dueDay: number | null = null;
   let entityId: string;
   let label: string;
@@ -96,15 +96,9 @@ export async function materializePaymentSchedule(
     }
     currency = target.entity.currency;
     satisfiedMonth = target.entity.satisfiedMonth;
-    if (target.entity.archivedAt) {
-      await expireStalePaymentAlerts("debt", entityId, new Set());
-      return 0;
-    }
+    if (target.entity.archivedAt) return [];
   } else if (target.entityType === "subscription") {
-    if (!target.entity.active) {
-      await expireStalePaymentAlerts("subscription", target.entity.id, new Set());
-      return 0;
-    }
+    if (!target.entity.active) return [];
     dueDay = target.dueDay;
     entityId = target.entity.id;
     label = target.entity.label;
@@ -120,10 +114,7 @@ export async function materializePaymentSchedule(
     satisfiedMonth = target.satisfiedMonth;
   }
 
-  if (dueDay == null || dueDay < 1 || dueDay > 31) {
-    await expireStalePaymentAlerts(target.entityType, entityId, new Set());
-    return 0;
-  }
+  if (dueDay == null || dueDay < 1 || dueDay > 31) return [];
 
   const dues = upcomingDueDates({
     dueDay,
@@ -132,8 +123,7 @@ export async function materializePaymentSchedule(
     horizonMonths: 2,
   });
 
-  const keep = new Set<string>();
-  let created = 0;
+  const schedule: UpsertAlertInput[] = [];
   const money = moneyLabel(amountMinor, currency);
 
   for (const due of dues) {
@@ -143,20 +133,13 @@ export async function materializePaymentSchedule(
       // Solo ventanas futuras o de hoy (no materializar T−3 ya pasado sin sentido de entrega)
       if (fireDay < todayYmd) continue;
 
-      const dedupeKey = paymentDedupeKey(
-        target.entityType,
-        entityId,
-        due,
-        offset,
-      );
-      keep.add(dedupeKey);
       const copy = OFFSET_COPY[offset](label, money, fromPlan);
-      const { created: wasNew } = await upsertActiveAlert({
+      schedule.push({
         kind: "payment_due",
         priority: offset === "t0" ? "high" : "normal",
         title: copy.title,
         body: copy.body,
-        dedupeKey,
+        dedupeKey: paymentDedupeKey(target.entityType, entityId, due, offset),
         firesAt,
         expiresAt: `${due}T23:59:59-05:00`,
         payload: {
@@ -174,12 +157,10 @@ export async function materializePaymentSchedule(
             : `Quiero ver el pago de ${label}`,
         },
       });
-      if (wasNew) created += 1;
     }
   }
 
-  await expireStalePaymentAlerts(target.entityType, entityId, keep);
-  return created;
+  return schedule;
 }
 
 /** dueDay desde nextCharge YYYY-MM-DD, o null. */

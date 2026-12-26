@@ -1,9 +1,5 @@
-import {
-  ensureSessionAndTouch,
-  recordClick,
-  startAnalyticsLifecycle,
-} from "./session";
-import { ensureInstallId, insertEventRow } from "./store";
+import { enqueueClick, enqueueEvent } from "./session";
+import { ensureInstallId } from "./store";
 import type { AnalyticsEventName } from "./schema-events";
 
 let clickCaptureOn = false;
@@ -12,17 +8,12 @@ export async function getInstallId(): Promise<string> {
   return ensureInstallId();
 }
 
-export async function track(
+/** Encola el evento y vuelve de inmediato: Analytics never blocks UX. */
+export function track(
   name: AnalyticsEventName,
   props?: Record<string, unknown> | null,
-): Promise<void> {
-  try {
-    await startAnalyticsLifecycle();
-    const sessionId = await ensureSessionAndTouch();
-    await insertEventRow(sessionId, name, props);
-  } catch {
-    // Analytics never blocks UX
-  }
+): void {
+  enqueueEvent(name, props);
 }
 
 function resolveClickTarget(el: Element): {
@@ -54,14 +45,7 @@ function onDocumentClick(ev: MouseEvent): void {
   if (!(el instanceof Element)) return;
   const resolved = resolveClickTarget(el);
   if (!resolved) return;
-  void (async () => {
-    try {
-      await recordClick();
-      await track("ui.click", resolved);
-    } catch {
-      // ignore
-    }
-  })();
+  enqueueClick(resolved);
 }
 
 export function startClickCapture(): void {

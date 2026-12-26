@@ -1,23 +1,32 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { ChatScreen } from "@/components/chat-screen";
+import {
+  CalendarioView,
+  ChatScreen,
+  FotoView,
+  ImportModal,
+  IngresosView,
+  InversionesView,
+  ManualEntryModal,
+  MetasView,
+  MovimientoView,
+  ObligacionesView,
+  PaymentPlanView,
+  preloadViews,
+  SettingsPanel,
+} from "@/components/lazy-views";
 import { AppRail, type AppView } from "@/components/app-rail";
 import { AppShell } from "@/components/app-shell";
-import {
-  SettingsPanel,
-  type SettingsSection,
-} from "@/components/settings-panel";
-import { FotoView } from "@/components/foto-view";
+import { MountOnOpen } from "@/components/mount-on-open";
+import type { SettingsSection } from "@/components/settings-panel";
 import { LandingView } from "@/components/landing-view";
-import { ImportModal } from "@/components/import-modal";
-import { ManualEntryModal } from "@/components/manual-entry-modal";
-import { IngresosView } from "@/components/ingresos-view";
-import { InversionesView } from "@/components/inversiones-view";
-import { MetasView } from "@/components/metas-view";
-import { MovimientoView } from "@/components/movimiento-view";
-import { ObligacionesView } from "@/components/obligaciones-view";
-import { CalendarioView } from "@/components/calendario-view";
-import { PaymentPlanView } from "@/components/payment-plan-view";
 import { BaseCurrencySelect } from "@/components/base-currency-select";
 import { ShortcutsHint } from "@/components/shortcuts-hint";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -34,7 +43,6 @@ import {
 import { useAppShortcuts } from "@/hooks/use-app-shortcuts";
 import {
   flushOnAppClose,
-  startAnalyticsLifecycle,
   startClickCapture,
   stopClickCapture,
   track,
@@ -44,7 +52,7 @@ import {
   errorMessage,
   logError,
 } from "@/lib/diagnostics";
-import { checkDbHealth, NotInTauriError } from "@/lib/db";
+import { NotInTauriError } from "@/lib/db";
 import {
   countPendingProposals,
   refreshInterceptInbox,
@@ -62,6 +70,7 @@ import {
   updateBaseCurrency,
 } from "@/lib/ledger";
 import { formatMoney } from "@/lib/money";
+import { coalesce } from "@/lib/single-flight";
 import { computeMoneyPicture } from "@/lib/money-picture";
 import type {
   BankAccountWithInstruments,
@@ -112,6 +121,16 @@ const VIEW_TITLES: Record<AppView, string> = {
 
 type CanvasView = Exclude<AppView, "chat">;
 
+const MINUTE_MS = 60 * 1000;
+const EMAIL_POLL_MS = 5 * MINUTE_MS;
+/** Tras fallar se espacia el reintento: sin red o sin llavero no insiste. */
+const EMAIL_RETRY_MAX_MS = 60 * MINUTE_MS;
+const ALERTS_TICK_MS = 15 * MINUTE_MS;
+/** Volver a la ventana recalcula alertas como mucho cada tanto. */
+const ALERTS_FOCUS_MIN_MS = 5 * MINUTE_MS;
+/** La ventana se cierra aunque la base no responda. */
+const CLOSE_FLUSH_MAX_MS = 800;
+
 export default function App() {
   const [state, setState] = useState<LoadState>({ status: "loading" });
   const [view, setView] = useState<AppView>("landing");
@@ -134,32 +153,39 @@ export default function App() {
   const [updateBusy, setUpdateBusy] = useState(false);
   const [updateError, setUpdateError] = useState<string | null>(null);
 
-  const refresh = useCallback(async () => {
-    await checkDbHealth();
-    const [snap, cashflow, pending] = await Promise.all([
-      loadLedgerSnapshot(),
-      loadCashflowSnapshot(),
-      countPendingProposals(),
-    ]);
-    const picture = computeMoneyPicture(snap);
-    setPendingInterceptCount(pending);
-    setLedgerEpoch((n) => n + 1);
-    setState({
-      status: "ready",
-      picture,
-      cashflow,
-      debts: snap.debts,
-      subscriptions: snap.subscriptions,
-      incomes: snap.incomes,
-      accounts: snap.accounts,
-    });
-  }, []);
+  // Varias pantallas piden refrescar a la vez: comparten una sola lectura.
+  const refresh = useMemo(
+    () =>
+      coalesce(async () => {
+        const [snap, cashflow, pending] = await Promise.all([
+          loadLedgerSnapshot(),
+          loadCashflowSnapshot(),
+          countPendingProposals(),
+        ]);
+        const picture = computeMoneyPicture(snap);
+        setPendingInterceptCount(pending);
+        setLedgerEpoch((n) => n + 1);
+        setState({
+          status: "ready",
+          picture,
+          cashflow,
+          debts: snap.debts,
+          subscriptions: snap.subscriptions,
+          incomes: snap.incomes,
+          accounts: snap.accounts,
+        });
+      }),
+    [],
+  );
 
   const refreshIntercept = useCallback(async () => {
     setInterceptEpoch((n) => n + 1);
-    const pending = await countPendingProposals();
-    setPendingInterceptCount(pending);
     await refresh();
+  }, [refresh]);
+
+  /** Estable entre renders: las listas largas memorizan sus filas con ella. */
+  const handleLedgerChanged = useCallback(() => {
+    void refresh().catch(() => undefined);
   }, [refresh]);
 
   const handleRefreshEmails = useCallback(async () => {
@@ -175,44 +201,73 @@ export default function App() {
     }
   }, [refreshIntercept]);
 
+  const ready = state.status === "ready";
+
+  // Correo: en segundo plano al arrancar y luego cada 5 min.
   useEffect(() => {
-    if (!isTauri() || state.status !== "ready") return;
-    const id = window.setInterval(() => {
-      void syncAllMailboxes()
-        .then(async () => {
-          const pending = await countPendingProposals();
-          setPendingInterceptCount(pending);
+    if (!isTauri() || !ready) return;
+    let cancelled = false;
+    let timer: number | undefined;
+    let delay = EMAIL_POLL_MS;
+
+    const run = async () => {
+      try {
+        const { proposals } = await syncAllMailboxes();
+        delay = EMAIL_POLL_MS;
+        if (!cancelled && proposals > 0) {
+          setPendingInterceptCount(await countPendingProposals());
           setInterceptEpoch((n) => n + 1);
           setAlertsEpoch((n) => n + 1);
-        })
-        .catch((err: unknown) => {
-          logError("email", errorMessage(err), { kind: "poll_sync" });
-        });
-    }, 5 * 60 * 1000);
-    return () => window.clearInterval(id);
-  }, [state.status]);
+        }
+      } catch (err) {
+        delay = Math.min(delay * 2, EMAIL_RETRY_MAX_MS);
+        logError("email", errorMessage(err), { kind: "background_sync" });
+      }
+      if (!cancelled) timer = window.setTimeout(() => void run(), delay);
+    };
 
-  // Alertas N1: materializar agenda + entregar due al boot y cada ~15 min
+    timer = window.setTimeout(() => void run(), 1500);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [ready]);
+
+  // Alertas N1: materializar agenda + entregar due al boot y cada ~15 min.
+  const lastTickRef = useRef(0);
   useEffect(() => {
-    if (state.status !== "ready") return;
+    if (!ready) return;
     const tick = () => {
+      lastTickRef.current = Date.now();
       void runAlertsTick()
         .then(() => setAlertsEpoch((n) => n + 1))
-        .catch(() => undefined);
+        .catch((err: unknown) => {
+          logError("alerts", errorMessage(err), { kind: "tick" });
+        });
     };
-    tick();
-    const id = window.setInterval(tick, 15 * 60 * 1000);
-    const onFocus = () => tick();
+    const onFocus = () => {
+      if (Date.now() - lastTickRef.current >= ALERTS_FOCUS_MIN_MS) tick();
+    };
+    const first = window.setTimeout(tick, 300);
+    const id = window.setInterval(tick, ALERTS_TICK_MS);
     window.addEventListener("focus", onFocus);
     return () => {
+      window.clearTimeout(first);
       window.clearInterval(id);
       window.removeEventListener("focus", onFocus);
     };
-  }, [state.status, ledgerEpoch]);
+  }, [ready, ledgerEpoch]);
+
+  // Con la portada ya pintada, dejar listas las demás pantallas.
+  useEffect(() => {
+    if (!ready) return;
+    const id = window.setTimeout(preloadViews, 600);
+    return () => window.clearTimeout(id);
+  }, [ready]);
 
   // Updater: check silencioso al estar listo (no bloquea Foto).
   useEffect(() => {
-    if (state.status !== "ready" || !isTauri()) return;
+    if (!ready || !isTauri()) return;
     let cancelled = false;
     void checkForAppUpdate().then((result) => {
       if (cancelled || result.status !== "available") return;
@@ -222,7 +277,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [state.status]);
+  }, [ready]);
 
   useEffect(() => {
     let cancelled = false;
@@ -230,19 +285,10 @@ export default function App() {
     void bootDiagnostics();
 
     refresh()
-      .then(async () => {
+      .then(() => {
         if (cancelled) return;
-        if (isTauri()) {
-          await syncAllMailboxes().catch((err: unknown) => {
-            logError("email", errorMessage(err), { kind: "boot_sync" });
-          });
-          const pending = await countPendingProposals();
-          if (!cancelled) setPendingInterceptCount(pending);
-        }
-        if (cancelled) return;
-        await startAnalyticsLifecycle();
         startClickCapture();
-        void track("nav.view", { view: "landing", source: "boot" });
+        track("nav.view", { view: "landing", source: "boot" });
       })
       .catch((err: unknown) => {
         if (cancelled) return;
@@ -278,7 +324,10 @@ export default function App() {
           closingRef.current = true;
           event.preventDefault();
           try {
-            await flushOnAppClose();
+            await Promise.race([
+              flushOnAppClose(),
+              new Promise((r) => setTimeout(r, CLOSE_FLUSH_MAX_MS)),
+            ]);
           } finally {
             stopClickCapture();
             await getCurrentWindow().destroy();
@@ -308,7 +357,7 @@ export default function App() {
   const navigate = useCallback((next: AppView) => {
     setView(next);
     if (next !== "chat") setCanvasView(next);
-    void track("nav.view", { view: next });
+    track("nav.view", { view: next });
   }, []);
 
   function openAgentWith(seed: string) {
@@ -324,7 +373,7 @@ export default function App() {
   const setImportOpenTracked = useCallback((open: boolean) => {
     setImportOpen((prev) => {
       if (prev !== open) {
-        void track(open ? "overlay.open" : "overlay.close", {
+        track(open ? "overlay.open" : "overlay.close", {
           overlay: "import",
         });
       }
@@ -335,7 +384,7 @@ export default function App() {
   const setManualEntryOpenTracked = useCallback((open: boolean) => {
     setManualEntryOpen((prev) => {
       if (prev !== open) {
-        void track(open ? "overlay.open" : "overlay.close", {
+        track(open ? "overlay.open" : "overlay.close", {
           overlay: "manual",
         });
       }
@@ -346,7 +395,7 @@ export default function App() {
   const setSettingsOpenTracked = useCallback((open: boolean) => {
     setSettingsOpen((prev) => {
       if (prev !== open) {
-        void track(open ? "overlay.open" : "overlay.close", {
+        track(open ? "overlay.open" : "overlay.close", {
           overlay: "settings",
         });
       }
@@ -447,13 +496,11 @@ export default function App() {
         <DbError message={state.message} kind={state.kind} />
       )}
       {state.status === "ready" && picture && (
-        <>
+        <Suspense fallback={null}>
           {view === "chat" && (
             <ChatScreen
               hasHeroGoal={!!picture.heroGoal}
-              onLedgerChanged={() => {
-                void refresh().catch(() => undefined);
-              }}
+              onLedgerChanged={handleLedgerChanged}
               hasData={picture.hasAnyData}
               onOpenSettings={() => openSettings("connections")}
               onOpenSettingsSection={(section) => openSettings(section)}
@@ -507,9 +554,7 @@ export default function App() {
               onRefreshEmails={() => {
                 void handleRefreshEmails().catch(() => undefined);
               }}
-              onInterceptChanged={() => {
-                void refreshIntercept().catch(() => undefined);
-              }}
+              onInterceptChanged={handleLedgerChanged}
               onSortOther={() =>
                 openAgentWith(
                   "Mira mis egresos con getCashflow: la categoría “Otro” concentra buena parte del gasto de mis extractos. Ayúdame a entender qué puede estar ahí y cómo ordenarlo en categorías más útiles.",
@@ -522,7 +567,7 @@ export default function App() {
               goals={picture.activeGoals}
               onContribute={async (goalId, amountMinor) => {
                 await addContribution({ goalId, amountMinor });
-                void track("feature.goal_contribute", { outcome: "success" });
+                track("feature.goal_contribute", { outcome: "success" });
                 await refresh();
               }}
               onAdjustPlan={(goal: HeroGoal) =>
@@ -548,12 +593,12 @@ export default function App() {
               refreshKey={ledgerEpoch}
               onMarkSatisfied={async (kind, id) => {
                 await markObligationSatisfied(kind, id);
-                void track("feature.obligation_satisfied", { kind });
+                track("feature.obligation_satisfied", { kind });
                 await refresh();
               }}
               onClearSatisfied={async (kind, id) => {
                 await clearObligationSatisfied(kind, id);
-                void track("feature.obligation_unsatisfied", { kind });
+                track("feature.obligation_unsatisfied", { kind });
                 await refresh();
               }}
               onGoToObligaciones={() => navigate("obligaciones")}
@@ -566,17 +611,15 @@ export default function App() {
               accounts={accounts}
               onMarkSatisfied={async (kind, id) => {
                 await markObligationSatisfied(kind, id);
-                void track("feature.obligation_satisfied", { kind });
+                track("feature.obligation_satisfied", { kind });
                 await refresh();
               }}
               onClearSatisfied={async (kind, id) => {
                 await clearObligationSatisfied(kind, id);
-                void track("feature.obligation_unsatisfied", { kind });
+                track("feature.obligation_unsatisfied", { kind });
                 await refresh();
               }}
-              onChanged={() => {
-                void refresh().catch(() => undefined);
-              }}
+              onChanged={handleLedgerChanged}
               onTalk={() =>
                 openAgentWith(
                   "Quiero registrar o revisar mis deudas y suscripciones. Pregúntame lo mínimo.",
@@ -595,9 +638,7 @@ export default function App() {
               incomes={incomes}
               obligationsMonthCop={picture.obligationsMonthCop}
               baseCurrency={picture.baseCurrency}
-              onChanged={() => {
-                void refresh().catch(() => undefined);
-              }}
+              onChanged={handleLedgerChanged}
               onTalk={() =>
                 openAgentWith(
                   "Quiero registrar o ajustar mis ingresos (salario, proyectos, rentas). Pregúntame lo mínimo.",
@@ -606,42 +647,46 @@ export default function App() {
               onGoToObligaciones={() => navigate("obligaciones")}
             />
           )}
-        </>
+        </Suspense>
       )}
 
-      <ImportModal
-        open={importOpen}
-        onOpenChange={setImportOpenTracked}
-        onConfirmed={() => {
-          void track("feature.import", { outcome: "success" });
-          void refresh().catch(() => undefined);
-        }}
-        onAccountsChanged={() => {
-          void refresh().catch(() => undefined);
-        }}
-        onOpenSettings={(section) =>
-          openSettings(section ?? "connections")
-        }
-      />
+      <MountOnOpen open={importOpen}>
+        <ImportModal
+          open={importOpen}
+          onOpenChange={setImportOpenTracked}
+          onConfirmed={() => {
+            track("feature.import", { outcome: "success" });
+            void refresh().catch(() => undefined);
+          }}
+          onAccountsChanged={handleLedgerChanged}
+          onOpenSettings={(section) =>
+            openSettings(section ?? "connections")
+          }
+        />
+      </MountOnOpen>
 
-      <ManualEntryModal
-        open={manualEntryOpen}
-        onOpenChange={setManualEntryOpenTracked}
-        onSaved={() => {
-          void track("feature.manual_entry", { outcome: "success" });
-          void refresh().catch(() => undefined);
-        }}
-      />
+      <MountOnOpen open={manualEntryOpen}>
+        <ManualEntryModal
+          open={manualEntryOpen}
+          onOpenChange={setManualEntryOpenTracked}
+          onSaved={() => {
+            track("feature.manual_entry", { outcome: "success" });
+            void refresh().catch(() => undefined);
+          }}
+        />
+      </MountOnOpen>
 
-      <SettingsPanel
-        open={settingsOpen}
-        onOpenChange={setSettingsOpenTracked}
-        initialSection={settingsSection}
-        onSaved={() => {
-          setConnectionsEpoch((n) => n + 1);
-          void refreshIntercept().catch(() => undefined);
-        }}
-      />
+      <MountOnOpen open={settingsOpen}>
+        <SettingsPanel
+          open={settingsOpen}
+          onOpenChange={setSettingsOpenTracked}
+          initialSection={settingsSection}
+          onSaved={() => {
+            setConnectionsEpoch((n) => n + 1);
+            void refreshIntercept().catch(() => undefined);
+          }}
+        />
+      </MountOnOpen>
 
       {state.status === "ready" && <ShortcutsHint />}
 

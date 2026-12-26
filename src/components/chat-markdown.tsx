@@ -1,3 +1,4 @@
+import { memo } from "react";
 import type { Components } from "react-markdown";
 import Markdown from "react-markdown";
 
@@ -68,11 +69,14 @@ type Props = {
   children: string;
 };
 
-/** Markdown compacto para burbujas del agente (no para mensajes del usuario). */
-export function ChatMarkdown({ children }: Props) {
+/**
+ * Markdown compacto para burbujas del agente (no para mensajes del usuario).
+ * Memorizado: escribir en el chat no vuelve a procesar los mensajes viejos.
+ */
+export const ChatMarkdown = memo(function ChatMarkdown({ children }: Props) {
   return (
     <div className="chat-md">
       <Markdown components={components}>{children}</Markdown>
     </div>
   );
-}
+});

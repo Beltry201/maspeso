@@ -3,21 +3,14 @@
  * internet bajo demanda y tasas de cambio oficiales.
  * El LLM nunca calcula por su cuenta: estas tools son la fuente.
  */
-import { evaluate } from "mathjs";
 import { listExchangeRates, upsertExchangeRate } from "../ledger";
+import { todayIso } from "../today";
 import { getConnectionSecrets, isConnectionConfigured } from "./connections";
 import { agentFetch } from "./http";
 
 const TIMEZONE = "America/Bogota";
 
 // --- Tiempo presente ---
-
-export function todayIso(): string {
-  // en-CA → YYYY-MM-DD
-  return new Intl.DateTimeFormat("en-CA", { timeZone: TIMEZONE }).format(
-    new Date(),
-  );
-}
 
 export function nowDescription(): string {
   const now = new Date();
@@ -123,10 +116,12 @@ export function dateMath(args: {
 
 // --- Aritmética determinista (mathjs) ---
 
-export function calculate(expression: string): {
+/** mathjs pesa cientos de KB: se carga con la primera cuenta, no al abrir. */
+export async function calculate(expression: string): Promise<{
   expression: string;
   result: string;
-} {
+}> {
+  const { evaluate } = await import("mathjs");
   const result: unknown = evaluate(expression);
   if (typeof result === "function" || result === undefined) {
     throw new Error("Expresión inválida");

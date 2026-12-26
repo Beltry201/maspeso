@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Plus, RefreshCw, Upload } from "lucide-react";
 import { CashflowCharts } from "@/components/cashflow-charts";
 import { InterceptInbox } from "@/components/intercept-inbox";
@@ -36,6 +37,9 @@ export function MovimientoView({
 }: Props) {
   const hasCashflow = cashflow && cashflow.months.length > 0;
   const hasPending = pendingCount > 0;
+  const [tab, setTab] = useState(hasPending ? "pending" : "chart");
+  // Al resolver el último pendiente esa pestaña desaparece.
+  const activeTab = tab === "pending" && !hasPending ? "chart" : tab;
 
   if (!hasCashflow && !hasPending) {
     return (
@@ -71,7 +75,7 @@ export function MovimientoView({
 
   return (
     <section className="flex flex-col gap-6 py-2">
-      <Tabs defaultValue={hasPending ? "pending" : "chart"}>
+      <Tabs value={activeTab} onValueChange={setTab}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <TabsList>
             {hasPending && (

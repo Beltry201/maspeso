@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ChevronDown,
   ChevronRight,
@@ -70,15 +70,27 @@ export function useFotoBriefing(picture: MoneyPicture) {
   const [briefing, setBriefing] = useState<FotoBriefing | null>(null);
   const [loading, setLoading] = useState(true);
 
+  /** Solo cuenta la última carga: una respuesta vieja no pisa a la nueva. */
+  const latest = useRef(0);
+
   const load = useCallback(async (force: boolean) => {
+    const id = ++latest.current;
+    const isLatest = () => id === latest.current;
     setLoading(true);
+    let next: FotoBriefing | null = null;
     try {
-      setBriefing(await ensureFotoBriefing({ force }));
+      next = await ensureFotoBriefing({
+        force,
+        onStale: (cached) => {
+          if (isLatest()) setBriefing(cached);
+        },
+      });
     } catch {
-      setBriefing(null);
-    } finally {
-      setLoading(false);
+      /* sin briefing */
     }
+    if (!isLatest()) return;
+    setBriefing(next);
+    setLoading(false);
   }, []);
 
   useEffect(() => {

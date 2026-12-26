@@ -1,4 +1,4 @@
-import { todayIso } from "./agent/environment";
+import { todayIso } from "./today";
 import { getDb } from "./db";
 import { newId } from "./ids";
 import {
@@ -1319,8 +1319,7 @@ export async function loadLedgerSnapshot() {
   ]);
 
   // Tarjetas con deuda declarada → aparecen en Obligaciones.
-  await syncAllCreditDebts(accounts);
-  const debts = await listActiveDebts();
+  const debts = await syncAllCreditDebts(accounts);
 
   const rates: { USDCOP?: number; MXNCOP?: number } = {};
   for (const r of exchangeRates) {
@@ -1337,5 +1336,8 @@ export async function loadLedgerSnapshot() {
     accounts,
     investments,
     rates,
+    exchangeRates,
   };
 }
+
+export type LedgerSnapshot = Awaited<ReturnType<typeof loadLedgerSnapshot>>;

@@ -1,10 +1,17 @@
-import * as XLSX from "xlsx";
-// Build legacy: la webview de Tauri (WebKit) no soporta las APIs de
-// ReadableStream que usa el build moderno de pdf.js.
-import * as pdfjs from "pdfjs-dist/legacy/build/pdf.mjs";
-import pdfWorkerUrl from "pdfjs-dist/legacy/build/pdf.worker.min.mjs?url";
+import type { PDFPageProxy } from "pdfjs-dist/legacy/build/pdf.mjs";
+import type * as Xlsx from "xlsx";
 
-pdfjs.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
+// xlsx y pdf.js pesan más que el resto de la app: se cargan al leer un archivo.
+async function loadPdfjs() {
+  // Build legacy: la webview de Tauri (WebKit) no soporta las APIs de
+  // ReadableStream que usa el build moderno de pdf.js.
+  const [pdfjs, worker] = await Promise.all([
+    import("pdfjs-dist/legacy/build/pdf.mjs"),
+    import("pdfjs-dist/legacy/build/pdf.worker.min.mjs?url"),
+  ]);
+  pdfjs.GlobalWorkerOptions.workerSrc = worker.default;
+  return pdfjs;
+}
 
 export type ParsedSource =
   | {
@@ -46,7 +53,10 @@ function extOf(name: string): string {
   return i >= 0 ? name.slice(i + 1).toLowerCase() : "";
 }
 
-function sheetToText(wb: XLSX.WorkBook): { text: string; rowCount: number } {
+function sheetToText(
+  XLSX: typeof Xlsx,
+  wb: Xlsx.WorkBook,
+): { text: string; rowCount: number } {
   const sheetName = wb.SheetNames[0];
   if (!sheetName) return { text: "", rowCount: 0 };
   const sheet = wb.Sheets[sheetName];
@@ -123,9 +133,12 @@ export async function parseImportFile(file: File): Promise<ParsedSource> {
     mime.includes("spreadsheet") ||
     mime.includes("excel")
   ) {
-    const buf = await readAsArrayBuffer(file);
+    const [XLSX, buf] = await Promise.all([
+      import("xlsx"),
+      readAsArrayBuffer(file),
+    ]);
     const wb = XLSX.read(buf, { type: "array" });
-    const { text, rowCount } = sheetToText(wb);
+    const { text, rowCount } = sheetToText(XLSX, wb);
     return {
       kind: "xlsx",
       fileName: file.name,
@@ -168,7 +181,7 @@ type PdfTextItem = { str: string; transform: number[] };
  * que el WebKit de Tauri no soporta. Bombeamos streamTextContent() a mano.
  */
 async function getPageTextItems(
-  page: pdfjs.PDFPageProxy,
+  page: PDFPageProxy,
 ): Promise<PdfTextItem[]> {
   const reader = page.streamTextContent().getReader();
   const items: PdfTextItem[] = [];
@@ -206,7 +219,7 @@ function pageItemsToLines(items: PdfTextItem[]): string[] {
 }
 
 async function renderPageToImage(
-  page: pdfjs.PDFPageProxy,
+  page: PDFPageProxy,
 ): Promise<{ mime: string; base64: string }> {
   const viewport = page.getViewport({ scale: 1 });
   const scale = Math.min(2, 1400 / viewport.width);
@@ -221,7 +234,10 @@ async function renderPageToImage(
 }
 
 async function parsePdf(file: File): Promise<ParsedSource> {
-  const buf = await readAsArrayBuffer(file);
+  const [pdfjs, buf] = await Promise.all([
+    loadPdfjs(),
+    readAsArrayBuffer(file),
+  ]);
   const doc = await pdfjs.getDocument({ data: new Uint8Array(buf) }).promise;
 
   const lines: string[] = [];

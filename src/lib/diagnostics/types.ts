@@ -1,6 +1,7 @@
 export type LogLevel = "error" | "warn" | "info";
 
 export type LogScope =
+  | "alerts"
   | "boot"
   | "agent"
   | "email"

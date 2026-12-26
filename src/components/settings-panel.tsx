@@ -543,18 +543,8 @@ function NotificationsSection() {
             void (async () => {
               setPermMsg("Enviando…");
               const result = await sendOsNotification({
-                id: "test",
-                kind: "obligation_digest",
-                status: "active",
-                priority: "normal",
                 title: "Maspeso",
                 body: "Así se ven los avisos. Tranquilo: es solo una prueba.",
-                payload: { route: "foto" },
-                dedupeKey: "test",
-                firesAt: new Date().toISOString(),
-                expiresAt: null,
-                createdAt: new Date().toISOString(),
-                resolvedAt: null,
               });
               if (!result.ok) {
                 setPermMsg(result.error ?? "No se pudo enviar.");

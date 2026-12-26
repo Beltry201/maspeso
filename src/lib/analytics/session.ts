@@ -1,17 +1,21 @@
 import {
-  bumpClickCount,
   closeSessionRow,
-  insertEventRow,
+  insertEventRows,
   insertSession,
-  touchSessionRow,
+  recordActivity,
+  type NewEvent,
 } from "./store";
 import type { SessionEndReason } from "./schema-events";
 
 export const IDLE_MS = 5 * 60 * 1000;
+/** Clics y eventos se guardan juntos: la interacción no espera a la base. */
+const FLUSH_MS = 3000;
 
-let activeSessionId: string | null = null;
+let session: Promise<string> | null = null;
 let idleTimer: ReturnType<typeof setTimeout> | null = null;
-let started = false;
+let flushTimer: ReturnType<typeof setTimeout> | null = null;
+let queue: NewEvent[] = [];
+let pendingClicks = 0;
 
 function nowIso(): string {
   return new Date().toISOString();
@@ -27,60 +31,76 @@ function clearIdleTimer(): void {
 function armIdleTimer(): void {
   clearIdleTimer();
   idleTimer = setTimeout(() => {
-    void endSession("idle");
+    void endSession("idle").catch(() => undefined);
   }, IDLE_MS);
 }
 
-export function getActiveSessionId(): string | null {
-  return activeSessionId;
+/** Abre la sesión si no hay una; llamadas simultáneas comparten la misma. */
+export function startSession(): Promise<string> {
+  if (!session) {
+    const startedAt = nowIso();
+    queue.push({ ts: startedAt, name: "session.start", props: null });
+    session = insertSession(startedAt).catch((err: unknown) => {
+      session = null;
+      throw err;
+    });
+    scheduleFlush();
+  }
+  armIdleTimer();
+  return session;
 }
 
-export async function startSession(): Promise<string> {
-  if (activeSessionId) return activeSessionId;
-  const startedAt = nowIso();
-  const id = await insertSession(startedAt);
-  activeSessionId = id;
-  await insertEventRow(id, "session.start", null, startedAt);
-  armIdleTimer();
-  return id;
+function scheduleFlush(): void {
+  flushTimer ??= setTimeout(() => {
+    void flushEvents().catch(() => undefined);
+  }, FLUSH_MS);
+}
+
+async function flushEvents(): Promise<void> {
+  if (flushTimer != null) {
+    clearTimeout(flushTimer);
+    flushTimer = null;
+  }
+  if (!session || queue.length === 0) return;
+  const events = queue;
+  const clicks = pendingClicks;
+  queue = [];
+  pendingClicks = 0;
+  const id = await session;
+  await insertEventRows(id, events);
+  await recordActivity(id, events[events.length - 1].ts, clicks);
+}
+
+/** Encola un evento en la sesión activa (abre una si estaba cerrada). */
+export function enqueueEvent(
+  name: string,
+  props?: Record<string, unknown> | null,
+): void {
+  void startSession().catch(() => undefined);
+  queue.push({ ts: nowIso(), name, props });
+  scheduleFlush();
+}
+
+export function enqueueClick(props: Record<string, unknown>): void {
+  pendingClicks += 1;
+  enqueueEvent("ui.click", props);
 }
 
 export async function endSession(reason: SessionEndReason): Promise<void> {
-  const id = activeSessionId;
-  if (!id) return;
+  if (!session) return;
   clearIdleTimer();
   const endedAt = nowIso();
-  await insertEventRow(id, "session.end", { reason }, endedAt);
-  await closeSessionRow(id, endedAt, reason);
-  activeSessionId = null;
-}
-
-/** Asegura sesión activa (abre una si idle/cerrada) y refresca last_active + idle timer. */
-export async function ensureSessionAndTouch(): Promise<string> {
-  const id = activeSessionId ?? (await startSession());
-  const at = nowIso();
-  await touchSessionRow(id, at);
-  armIdleTimer();
-  return id;
-}
-
-export async function recordClick(): Promise<void> {
-  const id = await ensureSessionAndTouch();
-  await bumpClickCount(id);
+  queue.push({ ts: endedAt, name: "session.end", props: { reason } });
+  const closing = session;
+  await flushEvents();
+  session = null;
+  await closeSessionRow(await closing, endedAt, reason);
 }
 
 export async function startAnalyticsLifecycle(): Promise<void> {
-  if (started) return;
-  started = true;
   await startSession();
-}
-
-export function stopAnalyticsLifecycle(): void {
-  clearIdleTimer();
-  started = false;
 }
 
 export async function flushOnAppClose(): Promise<void> {
   await endSession("app_close");
-  stopAnalyticsLifecycle();
 }

@@ -12,6 +12,24 @@ export const DEFAULT_FX_RATES: Required<Pick<FxRates, "USDCOP" | "MXNCOP">> = {
   MXNCOP: 220,
 };
 
+const moneyFormats = new Map<Currency, Intl.NumberFormat>();
+
+function moneyFormat(currency: Currency): Intl.NumberFormat {
+  let format = moneyFormats.get(currency);
+  if (!format) {
+    const decimals = currency === "COP" ? 0 : 2;
+    format = new Intl.NumberFormat("es-CO", {
+      style: "currency",
+      currency,
+      currencyDisplay: "narrowSymbol",
+      maximumFractionDigits: decimals,
+      minimumFractionDigits: decimals,
+    });
+    moneyFormats.set(currency, format);
+  }
+  return format;
+}
+
 /**
  * Formatea montos en unidades menores → display (COP sin decimales).
  * Siempre con código de divisa: "$ 5.973.828 COP" — el símbolo $ solo es ambiguo
@@ -21,17 +39,8 @@ export function formatMoney(
   amountMinor: number,
   currency: Currency = "COP",
 ): string {
-  const decimals = currency === "COP" ? 0 : 2;
   const amount = amountMinor / (currency === "COP" ? 1 : 100);
-
-  const formatted = new Intl.NumberFormat("es-CO", {
-    style: "currency",
-    currency,
-    currencyDisplay: "narrowSymbol",
-    maximumFractionDigits: decimals,
-    minimumFractionDigits: decimals,
-  }).format(amount);
-  return `${formatted} ${currency}`;
+  return `${moneyFormat(currency).format(amount)} ${currency}`;
 }
 
 /** Convierte a COP. USD/MXN: amount_minor está en centavos; rate = COP por 1 unidad. */

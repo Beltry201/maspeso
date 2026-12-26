@@ -5,6 +5,12 @@ import type { EmailParser, EmailParserContext, ParsedMovement } from "./types";
 
 const PARSERS: EmailParser[] = [ontopParser, nequiParser, bancolombiaParser];
 
+/**
+ * Palabras que debe traer un correo para que algún parser lo reconozca.
+ * Rust solo descarga los que las mencionan: si agregas un parser, súmala aquí.
+ */
+export const BANK_KEYWORDS = ["bancolombia", "nequi", "ontop"];
+
 export function parseBankEmail(
   ctx: EmailParserContext,
 ): ParsedMovement | null {

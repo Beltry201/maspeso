@@ -30,15 +30,14 @@ export {
   upsertActiveAlert,
   expireAlertByDedupeKey,
 } from "./store";
-export { materializePaymentSchedule, dueDayFromNextCharge } from "./materialize";
+export { buildPaymentSchedule, dueDayFromNextCharge } from "./materialize";
 export {
   upsertInterceptPendingAlert,
   evaluateBalanceConfirm,
-  evaluateBalanceStale,
   subscriptionDueDay,
 } from "./evaluators";
 export {
-  deliverAlertNow,
+  deliverAlertsNow,
   deliverDueAlerts,
   ensureNotificationPermission,
   sendOsNotification,

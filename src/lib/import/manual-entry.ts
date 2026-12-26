@@ -1,4 +1,4 @@
-import { todayIso } from "../agent/environment";
+import { todayIso } from "../today";
 import { getDb } from "../db";
 import { newId } from "../ids";
 import type { Currency, EntryDirection } from "../types";

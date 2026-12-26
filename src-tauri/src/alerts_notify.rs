@@ -6,8 +6,15 @@
 
 use notify_rust::Notification;
 
+/// Fuera del hilo principal: `show()` espera hasta 2 s la confirmación del sistema.
 #[tauri::command]
-pub fn alerts_send_os_notification(title: String, body: String) -> Result<(), String> {
+pub async fn alerts_send_os_notification(title: String, body: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || send_os_notification(title, body))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn send_os_notification(title: String, body: String) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
         if cfg!(debug_assertions) {

@@ -1,13 +1,7 @@
 /** Carga el snapshot del plan de pagos desde ledger + cashflow. */
-import { todayIso } from "@/lib/agent/environment";
+import { todayIso } from "@/lib/today";
 import type { CashflowSnapshot } from "@/lib/cashflow";
-import { listBankAccounts } from "@/lib/import/accounts";
-import {
-  listActiveDebts,
-  listActiveGoals,
-  listExchangeRates,
-  loadLedgerSnapshot,
-} from "@/lib/ledger";
+import { loadLedgerSnapshot, type LedgerSnapshot } from "@/lib/ledger";
 import { DEFAULT_FX_RATES, type FxRates } from "@/lib/money";
 import { computeMoneyPicture } from "@/lib/money-picture";
 import {
@@ -17,8 +11,7 @@ import {
 import { getPaymentPlanRow } from "@/lib/payment-plan-store";
 import type { PaymentStrategy } from "@/lib/types";
 
-async function loadRates(): Promise<FxRates> {
-  const stored = await listExchangeRates();
+function planRates(stored: LedgerSnapshot["exchangeRates"]): FxRates {
   const rates: FxRates = {
     USDCOP: DEFAULT_FX_RATES.USDCOP,
     MXNCOP: DEFAULT_FX_RATES.MXNCOP,
@@ -43,17 +36,17 @@ function realExpenseCopThisMonth(
   return Math.round(usdMajor * (rates.USDCOP ?? DEFAULT_FX_RATES.USDCOP));
 }
 
+/** `ledger`: snapshot ya cargado por quien llama, para no releer la base. */
 export async function loadPaymentPlanSnapshot(
   cashflow?: CashflowSnapshot | null,
+  ledger?: LedgerSnapshot,
 ): Promise<PaymentPlanSnapshot> {
-  const [snap, stored, accounts, rates, debts, goals] = await Promise.all([
-    loadLedgerSnapshot(),
+  const [snap, stored] = await Promise.all([
+    ledger ?? loadLedgerSnapshot(),
     getPaymentPlanRow(),
-    listBankAccounts(),
-    loadRates(),
-    listActiveDebts(),
-    listActiveGoals(),
   ]);
+  const { accounts, debts, goals } = snap;
+  const rates = planRates(snap.exchangeRates);
   const picture = computeMoneyPicture({ ...snap, rates });
 
   const strategies: Record<string, PaymentStrategy | null> = {};

@@ -1,10 +1,13 @@
-import { invoke } from "@tauri-apps/api/core";
-import { isTauri } from "@tauri-apps/api/core";
+import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
 import { errorMessage, logError } from "../diagnostics";
+import type { Alert } from "../alerts";
 import { getDb } from "../db";
 import { newId } from "../ids";
 import type { EmailMailbox } from "../types";
-import { ingestEmailMessage } from "./ingest";
+import { singleFlight } from "../single-flight";
+import { createBatchStream } from "./batch-stream";
+import { ingestEmailMessage, type IngestResult } from "./ingest";
+import { BANK_KEYWORDS } from "./parsers";
 import { detectImapConfig, formatEmailConnectError } from "./providers";
 
 type MailboxRow = {
@@ -175,9 +178,11 @@ type FetchedEmail = {
   body_text: string;
 };
 
-type ImapSyncResult = {
+/** Tramo del buzón ya revisado; solo trae cuerpos de correos de bancos. */
+type ImapBatch = {
   messages: FetchedEmail[];
-  max_uid: number | null;
+  max_uid: number;
+  scanned: number;
 };
 
 export type SyncAllResult = {
@@ -203,110 +208,121 @@ export async function syncEmailMailbox(
     return { scanned: 0, proposals: 0, ignored: 0 };
   }
 
-  let result: ImapSyncResult;
+  const total: SyncAllResult = { scanned: 0, proposals: 0, ignored: 0 };
+
+  // El avance se guarda por lote: cerrar la app a mitad no obliga a repetir todo.
+  const alerts: Alert[] = [];
+  const stream = createBatchStream<ImapBatch>(async (batch) => {
+    for (const msg of batch.messages) {
+      const result = await ingestFetched(mailboxId, msg);
+      countIngest(total, result);
+      if (result.alert) alerts.push(result.alert);
+    }
+    await db.execute(
+      `UPDATE email_mailbox SET last_uid = MAX(COALESCE(last_uid, 0), $1)
+       WHERE id = $2`,
+      [batch.max_uid, mailboxId],
+    );
+    total.scanned += batch.scanned;
+  });
+
   try {
-    result = await invoke<ImapSyncResult>("email_sync_imap", {
+    const summary = await invoke<{ scanned: number }>("email_sync_imap", {
       mailboxId,
       imapHost: mailbox.imap_host,
       imapPort: mailbox.imap_port,
       imapUser: mailbox.imap_user,
       folder: mailbox.folder_path,
       lastUid: mailbox.last_uid,
+      keywords: BANK_KEYWORDS,
+      onBatch: new Channel<ImapBatch>((batch) => stream.push(batch)),
     });
+    await stream.finish(summary.scanned);
   } catch (err) {
+    await stream.settle().catch(() => undefined);
     logError("rust", errorMessage(err), { kind: "email_sync_imap" });
     throw err;
+  } finally {
+    await notifyNewMovements(alerts);
   }
 
-  let proposals = 0;
-  let ignored = 0;
-
-  for (const msg of result.messages) {
-    const ingested = await ingestEmailMessage({
-      mailboxId,
-      uid: msg.uid,
-      messageId: msg.message_id,
-      from: msg.from,
-      subject: msg.subject,
-      receivedAt: msg.received_at,
-      bodyText: msg.body_text,
-    });
-    if (ingested.status === "parsed") proposals += 1;
-    if (ingested.status === "ignored") ignored += 1;
-  }
-
-  if (result.max_uid != null) {
-    await db.execute("UPDATE email_mailbox SET last_uid = $1 WHERE id = $2", [
-      result.max_uid,
-      mailboxId,
-    ]);
-  }
-
-  return {
-    scanned: result.messages.length,
-    proposals,
-    ignored,
-  };
-}
-
-export async function syncAllMailboxes(): Promise<SyncAllResult> {
-  const mailboxes = await listConnectedMailboxes();
-  let total: SyncAllResult = { scanned: 0, proposals: 0, ignored: 0 };
-  for (const m of mailboxes) {
-    const r = await syncEmailMailbox(m.id);
-    total = {
-      scanned: total.scanned + r.scanned,
-      proposals: total.proposals + r.proposals,
-      ignored: total.ignored + r.ignored,
-    };
-  }
   return total;
 }
+
+/** Un aviso por sync, no uno por movimiento. Nunca tumba el sync. */
+async function notifyNewMovements(alerts: Alert[]): Promise<void> {
+  if (alerts.length === 0) return;
+  try {
+    const { deliverAlertsNow } = await import("../alerts");
+    await deliverAlertsNow(alerts);
+  } catch (err) {
+    logError("email", errorMessage(err), { kind: "deliver_alerts" });
+  }
+}
+
+function ingestFetched(mailboxId: string, msg: FetchedEmail) {
+  return ingestEmailMessage({
+    mailboxId,
+    uid: msg.uid,
+    messageId: msg.message_id,
+    from: msg.from,
+    subject: msg.subject,
+    receivedAt: msg.received_at,
+    bodyText: msg.body_text,
+  });
+}
+
+function countIngest(total: SyncAllResult, result: IngestResult): void {
+  if (result.status === "parsed") total.proposals += 1;
+  if (result.status === "ignored") total.ignored += 1;
+}
+
+/** Un sync a la vez: el del arranque, el periódico y el manual comparten corrida. */
+export const syncAllMailboxes = singleFlight(
+  async (): Promise<SyncAllResult> => {
+    const mailboxes = await listConnectedMailboxes();
+    const total: SyncAllResult = { scanned: 0, proposals: 0, ignored: 0 };
+    for (const m of mailboxes) {
+      const r = await syncEmailMailbox(m.id);
+      total.scanned += r.scanned;
+      total.proposals += r.proposals;
+      total.ignored += r.ignored;
+    }
+    return total;
+  },
+);
 
 export type RefreshInterceptResult = SyncAllResult & { reparsed: number };
 
 /**
  * Re-descarga correos ignored cuyo cuerpo quedó como HTML crudo truncado
- * (Ontop y similares) y vuelve a parsearlos.
+ * (Ontop y similares) y vuelve a parsearlos. Cada correo se intenta una vez:
+ * si tampoco se reconoce queda `failed` y no se vuelve a pedir.
  */
 async function reingestBrokenIgnoredEmails(): Promise<SyncAllResult> {
-  if (!isTauri()) {
-    return { scanned: 0, proposals: 0, ignored: 0 };
-  }
+  const total: SyncAllResult = { scanned: 0, proposals: 0, ignored: 0 };
+  if (!isTauri()) return total;
 
   const db = await getDb();
-  const rows = await db.select<
-    {
-      id: string;
-      uid: number;
-      mailbox_id: string;
-    }[]
-  >(
-    `SELECT id, uid, mailbox_id FROM email_message
+  const rows = await db.select<{ uid: number; mailbox_id: string }[]>(
+    `SELECT uid, mailbox_id FROM email_message
      WHERE parse_status = 'ignored'
        AND uid IS NOT NULL
        AND (
-         lower(from_address) LIKE '%getontop%'
-         OR lower(from_address) LIKE '%ontop%'
+         lower(from_address) LIKE '%ontop%'
          OR lower(body_text) LIKE '%<!doctype html%'
          OR (lower(body_text) LIKE '%<html%' AND length(body_text) >= 7000)
        )`,
   );
-  if (rows.length === 0) {
-    return { scanned: 0, proposals: 0, ignored: 0 };
-  }
 
-  const byMailbox = new Map<string, { ids: string[]; uids: number[] }>();
+  const byMailbox = new Map<string, number[]>();
   for (const row of rows) {
-    const bucket = byMailbox.get(row.mailbox_id) ?? { ids: [], uids: [] };
-    bucket.ids.push(row.id);
-    bucket.uids.push(row.uid);
-    byMailbox.set(row.mailbox_id, bucket);
+    const uids = byMailbox.get(row.mailbox_id) ?? [];
+    uids.push(row.uid);
+    byMailbox.set(row.mailbox_id, uids);
   }
 
-  let total: SyncAllResult = { scanned: 0, proposals: 0, ignored: 0 };
-
-  for (const [mailboxId, { ids, uids }] of byMailbox) {
+  for (const [mailboxId, uids] of byMailbox) {
     const mailboxes = await db.select<MailboxRow[]>(
       "SELECT * FROM email_mailbox WHERE id = $1 AND enabled = 1",
       [mailboxId],
@@ -314,35 +330,40 @@ async function reingestBrokenIgnoredEmails(): Promise<SyncAllResult> {
     const mailbox = mailboxes[0];
     if (!mailbox?.imap_host || !mailbox.imap_user) continue;
 
-    const placeholders = ids.map((_, i) => `$${i + 1}`).join(",");
-    await db.execute(
-      `DELETE FROM email_message WHERE id IN (${placeholders})`,
-      ids,
+    // Primero descargar, después reemplazar: sin red no se pierde nada.
+    const { messages } = await invoke<{ messages: FetchedEmail[] }>(
+      "email_fetch_uids",
+      {
+        mailboxId,
+        imapHost: mailbox.imap_host,
+        imapPort: mailbox.imap_port,
+        imapUser: mailbox.imap_user,
+        folder: mailbox.folder_path,
+        uids,
+      },
     );
 
-    const result = await invoke<ImapSyncResult>("email_fetch_uids", {
-      mailboxId,
-      imapHost: mailbox.imap_host,
-      imapPort: mailbox.imap_port,
-      imapUser: mailbox.imap_user,
-      folder: mailbox.folder_path,
-      uids,
-    });
-
-    for (const msg of result.messages) {
-      const ingested = await ingestEmailMessage({
-        mailboxId,
-        uid: msg.uid,
-        messageId: msg.message_id,
-        from: msg.from,
-        subject: msg.subject,
-        receivedAt: msg.received_at,
-        bodyText: msg.body_text,
-      });
+    const alerts: Alert[] = [];
+    for (const msg of messages) {
+      await db.execute(
+        `DELETE FROM email_message
+         WHERE mailbox_id = $1 AND uid = $2 AND parse_status = 'ignored'`,
+        [mailboxId, msg.uid],
+      );
+      const result = await ingestFetched(mailboxId, msg);
+      countIngest(total, result);
+      if (result.alert) alerts.push(result.alert);
       total.scanned += 1;
-      if (ingested.status === "parsed") total.proposals += 1;
-      if (ingested.status === "ignored") total.ignored += 1;
     }
+    await notifyNewMovements(alerts);
+
+    const placeholders = uids.map((_, i) => `$${i + 2}`).join(",");
+    await db.execute(
+      `UPDATE email_message SET parse_status = 'failed'
+       WHERE mailbox_id = $1 AND parse_status = 'ignored'
+         AND uid IN (${placeholders})`,
+      [mailboxId, ...uids],
+    );
   }
 
   return total;

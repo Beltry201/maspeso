@@ -5,10 +5,21 @@
     <link rel="icon" type="image/svg+xml" href="./logo.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Maspeso</title>
+    <style>
+      /* --background de index.css: la ventana nunca abre en blanco. */
+      html { background: #f3f1ec; }
+      html.dark { background: #171614; }
+    </style>
     <script>
-      // Evita flash claro→oscuro: aplica el esquema del SO antes del paint.
+      // Evita flash claro→oscuro: aplica el tema guardado (o el del SO) antes
+      // del paint. Misma clave y valores que src/lib/theme.ts.
       (function () {
-        var dark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+        var pref = null;
+        try { pref = localStorage.getItem("maspeso.theme"); } catch (e) {}
+        var dark =
+          pref === "dark" ||
+          (pref !== "light" &&
+            window.matchMedia("(prefers-color-scheme: dark)").matches);
         document.documentElement.classList.toggle("dark", dark);
         document.documentElement.style.colorScheme = dark ? "dark" : "light";
       })();

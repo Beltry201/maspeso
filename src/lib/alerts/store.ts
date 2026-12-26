@@ -1,5 +1,11 @@
 import { getDb } from "../db";
 import { newId } from "../ids";
+import { chunk, valuesPlaceholders } from "../sql-batch";
+import {
+  alertMatchesInput,
+  type AlertSyncPlan,
+  type UpsertAlertInput,
+} from "./sync-plan";
 import type {
   Alert,
   AlertKind,
@@ -47,68 +53,126 @@ function mapRow(row: AlertRow): Alert {
   };
 }
 
-export type UpsertAlertInput = {
-  kind: AlertKind;
-  priority?: AlertPriority;
-  title: string;
-  body: string;
-  payload: AlertPayload;
-  dedupeKey: string;
-  firesAt: string;
-  expiresAt?: string | null;
-};
+const INSERT_COLUMNS = 10;
+
+function insertParams(id: string, input: UpsertAlertInput): unknown[] {
+  return [
+    id,
+    input.kind,
+    "active",
+    input.priority ?? "normal",
+    input.title,
+    input.body,
+    JSON.stringify(input.payload),
+    input.dedupeKey,
+    input.firesAt,
+    input.expiresAt ?? null,
+  ];
+}
+
+async function insertAlerts(
+  rows: { id: string; input: UpsertAlertInput }[],
+): Promise<void> {
+  const db = await getDb();
+  for (const part of chunk(rows, 50)) {
+    await db.execute(
+      `INSERT INTO alert
+        (id, kind, status, priority, title, body, payload_json, dedupe_key, fires_at, expires_at)
+       VALUES ${valuesPlaceholders(part.length, INSERT_COLUMNS)}`,
+      part.flatMap(({ id, input }) => insertParams(id, input)),
+    );
+  }
+}
+
+async function updateAlert(id: string, input: UpsertAlertInput): Promise<void> {
+  const db = await getDb();
+  await db.execute(
+    `UPDATE alert SET title = $1, body = $2, payload_json = $3, fires_at = $4,
+      expires_at = $5, priority = $6 WHERE id = $7`,
+    [
+      input.title,
+      input.body,
+      JSON.stringify(input.payload),
+      input.firesAt,
+      input.expiresAt ?? null,
+      input.priority ?? "normal",
+      id,
+    ],
+  );
+}
 
 /** Inserta o actualiza si ya hay activa con mismo dedupe_key. */
 export async function upsertActiveAlert(
   input: UpsertAlertInput,
 ): Promise<{ alert: Alert; created: boolean }> {
   const db = await getDb();
-  const existing = await db.select<AlertRow[]>(
+  const rows = await db.select<AlertRow[]>(
     `SELECT * FROM alert WHERE dedupe_key = $1 AND status = 'active' LIMIT 1`,
     [input.dedupeKey],
   );
-  if (existing[0]) {
-    await db.execute(
-      `UPDATE alert SET title = $1, body = $2, payload_json = $3, fires_at = $4,
-        expires_at = $5, priority = $6 WHERE id = $7`,
-      [
-        input.title,
-        input.body,
-        JSON.stringify(input.payload),
-        input.firesAt,
-        input.expiresAt ?? null,
-        input.priority ?? "normal",
-        existing[0].id,
-      ],
-    );
-    const refreshed = await db.select<AlertRow[]>(
-      `SELECT * FROM alert WHERE id = $1`,
-      [existing[0].id],
-    );
-    return { alert: mapRow(refreshed[0]!), created: false };
+  const existing = rows[0] ? mapRow(rows[0]) : null;
+  const fields = {
+    kind: input.kind,
+    priority: input.priority ?? "normal",
+    title: input.title,
+    body: input.body,
+    payload: input.payload,
+    dedupeKey: input.dedupeKey,
+    firesAt: input.firesAt,
+    expiresAt: input.expiresAt ?? null,
+  };
+
+  if (existing) {
+    if (alertMatchesInput(existing, input)) {
+      return { alert: existing, created: false };
+    }
+    await updateAlert(existing.id, input);
+    return { alert: { ...existing, ...fields }, created: false };
   }
 
   const id = newId();
-  await db.execute(
-    `INSERT INTO alert
-      (id, kind, status, priority, title, body, payload_json, dedupe_key, fires_at, expires_at)
-     VALUES ($1, $2, 'active', $3, $4, $5, $6, $7, $8, $9)`,
-    [
+  await insertAlerts([{ id, input }]);
+  return {
+    alert: {
       id,
-      input.kind,
-      input.priority ?? "normal",
-      input.title,
-      input.body,
-      JSON.stringify(input.payload),
-      input.dedupeKey,
-      input.firesAt,
-      input.expiresAt ?? null,
-    ],
+      status: "active",
+      createdAt: new Date().toISOString(),
+      resolvedAt: null,
+      ...fields,
+    },
+    created: true,
+  };
+}
+
+/** Aplica el resultado de `planAlertSync`. Sin cambios no escribe nada. */
+export async function applyAlertSync(plan: AlertSyncPlan): Promise<void> {
+  const db = await getDb();
+  // Expirar primero: libera las claves únicas de alertas activas.
+  for (const ids of chunk(plan.expireIds, 500)) {
+    await db.execute(
+      `UPDATE alert SET status = 'expired', resolved_at = datetime('now')
+       WHERE status = 'active' AND id IN ${valuesPlaceholders(1, ids.length)}`,
+      ids,
+    );
+  }
+  for (const { id, input } of plan.update) await updateAlert(id, input);
+  if (plan.insert.length > 0) {
+    await insertAlerts(plan.insert.map((input) => ({ id: newId(), input })));
+  }
+}
+
+/** Claves que el usuario ya atendió o descartó, para no volver a mostrarlas. */
+export async function listHandledAlertKeys(
+  kinds: readonly AlertKind[],
+): Promise<Set<string>> {
+  const db = await getDb();
+  const rows = await db.select<{ dedupe_key: string }[]>(
+    `SELECT DISTINCT dedupe_key FROM alert
+     WHERE status IN ('acted', 'dismissed')
+       AND kind IN ${valuesPlaceholders(1, kinds.length)}`,
+    [...kinds],
   );
-  const rows = await db.select<AlertRow[]>(`SELECT * FROM alert WHERE id = $1`, [
-    id,
-  ]);
-  return { alert: mapRow(rows[0]!), created: true };
+  return new Set(rows.map((r) => r.dedupe_key));
 }
 
 export async function listActiveAlerts(): Promise<Alert[]> {
@@ -121,13 +185,13 @@ export async function listActiveAlerts(): Promise<Alert[]> {
 
 /** Alertas activas listas para mostrar (fires_at <= now). */
 export async function listDueActiveAlerts(now: Date = new Date()): Promise<Alert[]> {
-  const db = await getDb();
-  const rows = await db.select<AlertRow[]>(
-    `SELECT * FROM alert WHERE status = 'active'`,
-  );
+  return dueAlerts(await listActiveAlerts(), now);
+}
+
+/** Las que ya toca mostrar, por prioridad y antigüedad. */
+export function dueAlerts(alerts: Alert[], now: Date = new Date()): Alert[] {
   const nowMs = now.getTime();
-  return rows
-    .map(mapRow)
+  return alerts
     .filter((a) => {
       const t = Date.parse(a.firesAt);
       return !Number.isNaN(t) && t <= nowMs;
@@ -178,61 +242,55 @@ export async function expireAlertByDedupeKey(dedupeKey: string): Promise<void> {
   );
 }
 
-export async function recordDelivery(
-  alertId: string,
-  channel: AlertChannel,
-  osId?: string | null,
+export type DeliveryRecord = {
+  alertId: string;
+  channel: AlertChannel;
+  osId?: string | null;
+};
+
+export async function recordDeliveries(
+  records: DeliveryRecord[],
 ): Promise<void> {
+  if (records.length === 0) return;
   const db = await getDb();
-  await db.execute(
-    `INSERT INTO notification_delivery (id, alert_id, channel, os_id)
-     VALUES ($1, $2, $3, $4)`,
-    [newId(), alertId, channel, osId ?? null],
-  );
+  for (const part of chunk(records, 100)) {
+    await db.execute(
+      `INSERT INTO notification_delivery (id, alert_id, channel, os_id)
+       VALUES ${valuesPlaceholders(part.length, 4)}`,
+      part.flatMap((r) => [newId(), r.alertId, r.channel, r.osId ?? null]),
+    );
+  }
 }
 
-export async function hasDelivery(
-  alertId: string,
-  channel: AlertChannel,
-): Promise<boolean> {
+/** Canales por los que ya salió cada alerta que sigue activa. */
+export async function listActiveDeliveries(): Promise<
+  Map<string, Set<AlertChannel>>
+> {
   const db = await getDb();
-  const rows = await db.select<{ c: number }[]>(
-    `SELECT COUNT(*) AS c FROM notification_delivery
-     WHERE alert_id = $1 AND channel = $2`,
-    [alertId, channel],
+  const rows = await db.select<{ alert_id: string; channel: AlertChannel }[]>(
+    `SELECT DISTINCT d.alert_id, d.channel
+     FROM notification_delivery d
+     JOIN alert a ON a.id = d.alert_id
+     WHERE a.status = 'active'`,
   );
-  return (rows[0]?.c ?? 0) > 0;
+  const map = new Map<string, Set<AlertChannel>>();
+  for (const row of rows) {
+    const channels = map.get(row.alert_id) ?? new Set<AlertChannel>();
+    channels.add(row.channel);
+    map.set(row.alert_id, channels);
+  }
+  return map;
 }
 
-/** OS deliveries desde medianoche Bogotá (aprox: date prefix). */
+/** Notificaciones del sistema enviadas desde la medianoche de Bogotá. */
 export async function countOsDeliveriesToday(todayYmd: string): Promise<number> {
   const db = await getDb();
+  // `delivered_at` es datetime('now'): UTC y con espacio. Bogotá es UTC-5 fijo.
+  // Un mismo os_id = una notificación que agrupó varias alertas.
   const rows = await db.select<{ c: number }[]>(
-    `SELECT COUNT(*) AS c FROM notification_delivery
+    `SELECT COUNT(DISTINCT COALESCE(os_id, id)) AS c FROM notification_delivery
      WHERE channel = 'os' AND delivered_at >= $1`,
-    [`${todayYmd}T00:00:00`],
+    [`${todayYmd} 05:00:00`],
   );
   return rows[0]?.c ?? 0;
-}
-
-export async function expireStalePaymentAlerts(
-  entityType: string,
-  entityId: string,
-  keepKeys: Set<string>,
-): Promise<void> {
-  const db = await getDb();
-  const prefix = `payment_due:${entityType}:${entityId}:`;
-  const rows = await db.select<{ id: string; dedupe_key: string }[]>(
-    `SELECT id, dedupe_key FROM alert
-     WHERE status = 'active' AND dedupe_key LIKE $1`,
-    [`${prefix}%`],
-  );
-  for (const row of rows) {
-    if (!keepKeys.has(row.dedupe_key)) {
-      await db.execute(
-        `UPDATE alert SET status = 'expired', resolved_at = datetime('now') WHERE id = $1`,
-        [row.id],
-      );
-    }
-  }
 }

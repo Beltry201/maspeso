@@ -16,7 +16,6 @@ import {
 import { errorMessage, logError } from "../diagnostics";
 import type { ChatMessage } from "../onboarding";
 import type { AgentAttachment } from "./attachments";
-import { runAgentTurn } from "./run-turn";
 
 export type RunState = "idle" | "running" | "done";
 
@@ -56,6 +55,9 @@ export function saveDraft(
 export function clearDraft(conversationId: string): void {
   drafts.delete(conversationId);
 }
+
+/** El modelo manda decenas de trozos por segundo; se pintan agrupados. */
+const STREAM_PAINT_MS = 60;
 
 const sessions = new Map<string, ChatSession>();
 let activeId: string | null = null;
@@ -200,7 +202,23 @@ export async function sendTurn(
     patch(conversationId, { messages: fn(s.messages) });
   };
 
+  let latestText = "";
+  let paintTimer: ReturnType<typeof setTimeout> | null = null;
+  const paint = () => {
+    paintTimer = null;
+    const id = sessions.get(conversationId)?.streamingId;
+    if (!id) return;
+    const body = latestText;
+    setMessages((prev) => prev.map((m) => (m.id === id ? { ...m, body } : m)));
+  };
+  const cancelPaint = () => {
+    if (paintTimer) clearTimeout(paintTimer);
+    paintTimer = null;
+  };
+
   try {
+    // El rail usa este store al arrancar; el agente completo, solo al hablarle.
+    const { runAgentTurn } = await import("./run-turn");
     const result = await runAgentTurn({
       userText: input.prompt,
       conversationId,
@@ -218,16 +236,14 @@ export async function sendTurn(
           setMessages((prev) => [...prev, msg]);
         },
         onAssistantDelta: (fullText) => {
-          const id = sessions.get(conversationId)?.streamingId;
-          if (!id) return;
-          setMessages((prev) =>
-            prev.map((m) => (m.id === id ? { ...m, body: fullText } : m)),
-          );
+          latestText = fullText;
+          paintTimer ??= setTimeout(paint, STREAM_PAINT_MS);
         },
         onStatus: (status) => patch(conversationId, { streamStatus: status }),
       },
     });
 
+    cancelPaint();
     const replies = result.replies.map((m, i) =>
       i === 0 && m.role === "user" ? { ...m, body: input.displayUser } : m,
     );
@@ -239,6 +255,7 @@ export async function sendTurn(
     }
     await appendMessages(conversationId, replies);
   } catch (err) {
+    cancelPaint();
     logError("agent", errorMessage(err), { kind: "model_turn" });
     const streamingId = sessions.get(conversationId)?.streamingId;
     const fail: ChatMessage = {
